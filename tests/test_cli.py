@@ -42,6 +42,8 @@ def test_the_summary_says_screens_paths_and_the_start(app: Path,
     assert out.startswith("3 screens (2 in scope), 2 paths (1 in scope)")
     assert "start: HomeActivity" in out
     assert "out of scope: 1 sign in" in out
+    assert "how sure: 2 paths are navigation calls, 0 only name the screen" in out
+    assert "opens as: 2 push" in out
 
 
 def test_json_and_dot_files_hold_the_whole_graph(app: Path, tmp_path: Path) -> None:
@@ -51,7 +53,7 @@ def test_json_and_dot_files_hold_the_whole_graph(app: Path, tmp_path: Path) -> N
     assert {s["name"] for s in graph["screens"]} == {"HomeActivity", "ArticleActivity",
                                                      "LoginActivity"}
     dot = (tmp_path / "g.dot").read_text()
-    assert '"HomeActivity" -> "ArticleActivity";' in dot
+    assert '"HomeActivity" -> "ArticleActivity" [label="push"];' in dot
     assert '"LoginActivity" [style=dashed' in dot          # out of scope: drawn grey
     assert '"HomeActivity" [penwidth=2];' in dot           # the start screen stands out
 

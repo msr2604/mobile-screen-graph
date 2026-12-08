@@ -3,7 +3,7 @@
 Layers, lowest first. A part may use the parts listed for it and nothing else:
 
 - base: `errors`, `kinds`, `code`, `model`, `words`, `lang` (the shared types and text helpers)
-- shared reading: `scope`, `scan`, `reader`
+- shared reading: `scope`, `scan`, `reader`, `triggers`
 - toolkits: `android`, `ios`, `flutter`, `react_native`; each stands alone, none uses another
 - wiring: `registry` (which toolkits read which app), `analyzer` (one app, start to end)
 - edges: `checkout` (getting the code with git), `cli`, the package's `__init__`
@@ -30,7 +30,8 @@ ALLOWED: dict[str, set[str]] = {
     "reader": {"kinds", "model"},
     **{t: BASE | {"scan", "reader"} for t in TOOLKITS},
     "registry": TOOLKITS | {"kinds", "reader"},
-    "analyzer": {"errors", "kinds", "model", "reader", "registry", "scan", "scope"},
+    "triggers": {"code", "model"},
+    "analyzer": {"errors", "kinds", "model", "reader", "registry", "scan", "scope", "triggers"},
     "checkout": {"errors"},
     "cli": {"__init__", "analyzer", "checkout", "errors", "kinds", "model"},
     "__init__": {"analyzer", "checkout", "errors", "kinds", "model"},

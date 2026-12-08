@@ -17,7 +17,7 @@ Lowest layer first. A part uses only the layers below it:
 | Layer | Parts | What |
 |---|---|---|
 | Base | `errors`, `kinds`, `model`, `code`, `words`, `lang/` | the shared types and text helpers |
-| Shared reading | `scan`, `scope`, `reader` | finding code that uses a screen; scope rules; the reader interface |
+| Shared reading | `scan`, `scope`, `reader`, `triggers` | finding code that uses a screen; scope rules; the reader interface; how sure each path is and what sets it off |
 | Toolkits | `android/`, `ios/`, `flutter/`, `react_native/` | one reader each; none uses another |
 | Wiring | `registry`, `analyzer` | which readers read an app; one app start to end |
 | Edges | `checkout`, `cli`, `__init__` | getting the code with git; the command; the public API |

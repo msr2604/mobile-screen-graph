@@ -17,10 +17,10 @@ from mobile_screen_graph.checkout import (
 )
 from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.kinds import App, Framework, Platform, ScopeRule
-from mobile_screen_graph.model import Scope, SourceMap, SourcePath, SourceScreen
+from mobile_screen_graph.model import Certainty, Scope, SourceMap, SourcePath, SourceScreen
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
-__all__ = ["App", "AppLike", "Framework", "Platform", "Scope", "ScopeRule", "SetupError",
-           "SourceMap", "SourcePath", "SourceScreen", "__version__", "analyze",
+__all__ = ["App", "AppLike", "Certainty", "Framework", "Platform", "Scope", "ScopeRule",
+           "SetupError", "SourceMap", "SourcePath", "SourceScreen", "__version__", "analyze",
            "changed_files", "commit_of", "ensure_checkout", "local_folder", "mask"]

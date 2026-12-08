@@ -11,6 +11,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 from mobile_screen_graph import __version__
@@ -18,7 +19,7 @@ from mobile_screen_graph.analyzer import analyze
 from mobile_screen_graph.checkout import commit_of, ensure_checkout, mask
 from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.kinds import App, Framework, Platform
-from mobile_screen_graph.model import Scope, SourceMap
+from mobile_screen_graph.model import Certainty, Scope, SourceMap
 
 CACHE = Path("~/.cache/mobile-screen-graph")
 
@@ -77,12 +78,21 @@ def summary_text(graph: SourceMap) -> str:
            if k.startswith("screens_") and k != "screens_in_scope" and v}
     if out:
         lines.append("out of scope: " + ", ".join(f"{n} {k}" for k, n in out.items()))
+    sure = graph.certainty_counts()
+    lines.append(f"how sure: {sure['call']} paths are navigation calls, "
+                 f"{sure['reference']} only name the screen")
+    for label, values in (("opened by", [p.trigger for p in graph.paths]),
+                          ("opens as", [p.how for p in graph.paths])):
+        counts = Counter(v for v in values if v)
+        if counts:
+            lines.append(f"{label}: " + ", ".join(f"{n} {k}" for k, n in counts.most_common()))
     lines += [f"note: {note}" for note in graph.notes]
     return "\n".join(lines)
 
 
 def to_dot(graph: SourceMap) -> str:
-    """The graph in Graphviz's language: screens in scope solid, the rest dashed and grey."""
+    """The graph in Graphviz's language: screens in scope solid, the rest dashed and grey;
+    a path that only names its screen dotted, and each path labelled with how it opens."""
     def q(name: str) -> str:
         return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -94,8 +104,12 @@ def to_dot(graph: SourceMap) -> str:
             style.append("penwidth=2")
         lines.append(f"  {q(s.name)}" + (f" [{', '.join(style)}];" if style else ";"))
     for p in graph.paths:
-        dashed = "" if p.scope is Scope.IN else " [style=dashed, color=grey]"
-        lines.append(f"  {q(p.src)} -> {q(p.dst)}{dashed};")
+        style = [] if p.scope is Scope.IN else ["style=dashed", "color=grey"]
+        if p.scope is Scope.IN and p.certainty is Certainty.REFERENCE:
+            style.append("style=dotted")
+        if p.how:
+            style.append(f"label={q(p.how)}")
+        lines.append(f"  {q(p.src)} -> {q(p.dst)}" + (f" [{', '.join(style)}];" if style else ";"))
     lines.append("}")
     return "\n".join(lines) + "\n"
 

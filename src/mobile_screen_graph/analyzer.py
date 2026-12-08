@@ -9,14 +9,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
-from mobile_screen_graph import registry, scan, scope
+from mobile_screen_graph import registry, scan, scope, triggers
 from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.kinds import Framework, Platform
 from mobile_screen_graph.model import SourceMap, SourcePath, SourceScreen
 from mobile_screen_graph.reader import ToolkitReader
 
-START_PATH = "(navigation start destination)"     # the site of a path into a later reader's
-#                                                   start screen: the host opens it
+START_PATH = triggers.HOST_SITE    # the site of a path into a later reader's start screen:
+#                                   the host opens it
 
 
 class RuleLike(Protocol):
@@ -59,6 +59,7 @@ def analyze(app: AppLike, platform: str, root: Path, commit: str = "") -> Source
     if not readers:
         notes.append(f"no reader counts {framework} screens on {platform.label}")
     screens, paths, start = _read(readers, code_root, notes)
+    triggers.label(paths, code_root)
     notes += _other_targets(framework, platform, code_root)
     source = SourceMap(app=app.id, platform=platform.value, root=str(code_root),
                        commit=commit, start=start, screens=screens, paths=paths,

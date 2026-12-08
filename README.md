@@ -32,6 +32,9 @@ It clones the Wikipedia Android app from GitHub and prints:
 157 screens (137 in scope), 338 paths (294 in scope)
 start: MainActivity
 out of scope: 7 sign in, 4 internal, 5 unlinked, 4 safety
+how sure: 226 paths are navigation calls, 112 only name the screen
+opened by: 109 tap, 22 menu, 6 automatic, 5 link
+opens as: 176 push, 45 modal, 5 replace, 3 tab
 note: ...what it could not read, said plainly
 ```
 
@@ -64,9 +67,22 @@ Every **screen** has a name, a kind, the file and line it is declared on, and a 
 Every **path** names the line of code that opens it, so any count can be checked by hand:
 
 ```json
-{"src": "MainActivity", "dst": "InitialOnboardingActivity",
- "sites": ["app/src/main/java/org/wikipedia/main/MainActivity.kt:91"], "scope": "in"}
+{"src": "ArticleEditDetailsFragment", "dst": "LinkPreviewDialog",
+ "sites": ["app/src/main/java/org/wikipedia/diff/ArticleEditDetailsFragment.kt:322"],
+ "scope": "in", "certainty": "call", "how": "modal", "trigger": "tap"}
 ```
+
+Each path also says:
+
+- **How sure** it is (`certainty`): `call` when a navigation call shows the screen right
+  there, `reference` when the code only makes or names the screen. A tool that runs the
+  app can mark a path it watched happen as `seen` (`graph.mark_seen("A", "B")`).
+- **How it opens** (`how`): `push`, `replace`, `modal` (a sheet or dialog), `tab`,
+  `embed` (drawn inside the screen), or `start`.
+- **What sets it off** (`trigger`): `tap`, `menu`, `automatic` (when a screen loads), or
+  `link` (a deep link or notification).
+
+A label it cannot tell is left empty, never guessed.
 
 **Scope** says whether a signed-out user can get there. Out of scope are screens that
 need an account (`sign_in`), developer screens (`internal`), screens no code opens

@@ -17,6 +17,16 @@ class Scope(StrEnum):
                                # that reaches it cannot tell it apart
 
 
+class Certainty(StrEnum):
+    """How sure a path is."""
+
+    CALL = "call"              # a navigation call shows the screen, on the line or just after
+    REFERENCE = "reference"    # the code makes or names the screen, but no call that shows
+    #                            it is seen nearby: it may be handed on, or never shown
+    SEEN = "seen"              # watched happening in the running app; never set here, only
+    #                            by a caller that ran the app (`SourceMap.mark_seen`)
+
+
 @dataclass(slots=True)
 class SourceScreen:
     name: str
@@ -33,13 +43,17 @@ class SourceScreen:
 
 @dataclass(slots=True)
 class SourcePath:
-    """Screen `src` can open screen `dst`: the code at `sites` does it."""
+    """Screen `src` can open screen `dst`: the code at `sites` does it. `certainty`, `how`
+    and `trigger` are read from the surest site (mobile_screen_graph.triggers)."""
 
     src: str
     dst: str
     sites: list[str] = field(default_factory=list)     # "file:line"
     scope: Scope = Scope.IN
     why: str = ""
+    certainty: Certainty = Certainty.REFERENCE
+    how: str = ""              # push, replace, modal, tab, start; "" when not seen
+    trigger: str = ""          # tap, menu, automatic, link; "" when not seen
 
 
 @dataclass(slots=True)
@@ -66,6 +80,22 @@ class SourceMap:
                 "screens_unlinked": by_scope["unlinked"], "screens_safety": by_scope["safety"],
                 "screens_unseen": by_scope["unseen"]}
 
+    def certainty_counts(self) -> dict[str, int]:
+        """How many paths are of each certainty."""
+        counts = {c.value: 0 for c in Certainty}
+        for p in self.paths:
+            counts[p.certainty.value] += 1
+        return counts
+
+    def mark_seen(self, src: str, dst: str) -> bool:
+        """Record that the path from `src` to `dst` was watched happening in the running
+        app. False when the graph has no such path."""
+        for p in self.paths:
+            if p.src == src and p.dst == dst:
+                p.certainty = Certainty.SEEN
+                return True
+        return False
+
     def to_dict(self) -> dict[str, Any]:
         return {"schema": 1, "summary": self.summary(), **asdict(self)}
 
@@ -76,7 +106,8 @@ class SourceMap:
             commit=raw.get("commit", ""), start=raw.get("start", ""),
             screens=[SourceScreen(**{**_known(SourceScreen, s), "scope": Scope(s["scope"])})
                      for s in raw["screens"]],
-            paths=[SourcePath(**{**_known(SourcePath, p), "scope": Scope(p["scope"])})
+            paths=[SourcePath(**{**_known(SourcePath, p), "scope": Scope(p["scope"]),
+                                 "certainty": Certainty(p.get("certainty", "reference"))})
                    for p in raw["paths"]],
             notes=list(raw.get("notes", ())))
 
