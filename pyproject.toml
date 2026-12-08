@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mobile-screen-graph"
+dynamic = ["version"]
+description = "Counts a mobile app's screens and the paths between them from its source code: Android, iOS, Flutter and React Native."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]     # the credit travels with every copy
+authors = [{ name = "Mayuresh Raut" }]
+maintainers = [{ name = "Mayuresh Raut" }]
+requires-python = ">=3.12"
+keywords = ["mobile", "android", "ios", "flutter", "react native", "jetpack compose",
+            "swiftui", "navigation graph", "static analysis", "test coverage"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []          # standard library only
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[project.urls]
+Homepage = "https://github.com/msr2604/mobile-screen-graph"
+Source = "https://github.com/msr2604/mobile-screen-graph"
+Issues = "https://github.com/msr2604/mobile-screen-graph/issues"
+Changelog = "https://github.com/msr2604/mobile-screen-graph/blob/main/CHANGELOG.md"
+
+[project.scripts]
+screen-graph = "mobile_screen_graph.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mobile_screen_graph = ["py.typed"]
+
+[tool.setuptools.dynamic]
+version = { attr = "mobile_screen_graph.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PT", "RUF", "PL", "S"]
+ignore = [
+    "PLR2004",  # small literal numbers are clearer inline in parsers and tests
+    "PLR0913",  # a few constructors take many collaborators on purpose
+    "PLR0917",
+    "PLR0911",  # guard and dispatch functions return early, one rule per return
+    "PLR0912",
+    "S603",     # subprocess calls use fixed argument lists (git), never a shell
+    "S607",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S108", "PLR0915"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]

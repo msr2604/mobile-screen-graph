@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use mobile-screen-graph, please cite it as below."
+title: "mobile-screen-graph: the screens and paths of a mobile app, read from its source code"
+type: software
+authors:
+  - family-names: Raut
+    given-names: Mayuresh
+    orcid: "https://orcid.org/0009-0009-4209-4029"
+    website: "https://github.com/msr2604"
+version: 0.1.0
+date-released: 2026-12-07
+license: Apache-2.0
+repository-code: "https://github.com/msr2604/mobile-screen-graph"
+abstract: >-
+  mobile-screen-graph reads a mobile app's source code (Android Views and Jetpack Compose,
+  iOS UIKit and SwiftUI, Flutter, React Native) and gives back every screen, every path
+  between screens with the line of code that opens it, the start screen, and whether a
+  signed-out user can reach each one. It needs no device, no build and no model.
+keywords:
+  - mobile apps
+  - static analysis
+  - navigation graph
+  - screen transition graph
+  - test coverage
+  - Android
+  - iOS
+  - Flutter
+  - React Native

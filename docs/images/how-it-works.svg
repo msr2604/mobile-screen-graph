@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" width="900" height="300" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" role="img" aria-labelledby="t d">
+  <title id="t">How mobile-screen-graph works</title>
+  <desc id="d">The app's source code, a folder or a git address, goes to the reader for how the app is built: Android Views and Compose, iOS UIKit and SwiftUI, Flutter, or React Native. The readers find screens and the paths between them. Each screen and path is then marked in scope or out of scope, such as sign-in only, internal or unlinked. The result is a screen graph, given as a summary, JSON, a Graphviz file, or Python objects.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#4a5361"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#9aa3b0;stroke-width:1.2}
+      .stage{fill:#eef3fc;stroke:#4f7bd1;stroke-width:1.4}
+      .out{fill:#eef8f0;stroke:#3f9256;stroke-width:1.4}
+      .line{stroke:#4a5361;stroke-width:1.4;fill:none}
+      text{fill:#14181f}
+      .b{font-weight:600}
+      .s{fill:#515a69;font-size:12px}
+    </style>
+  </defs>
+  <rect width="900" height="300" fill="#ffffff"/>
+
+  <rect class="box" x="20" y="110" width="150" height="80" rx="8"/>
+  <text x="95" y="143" text-anchor="middle" class="b">App source code</text>
+  <text x="95" y="163" text-anchor="middle" class="s">a folder or a</text>
+  <text x="95" y="178" text-anchor="middle" class="s">git address</text>
+
+  <path class="line" d="M170 150H212" marker-end="url(#a)"/>
+
+  <rect class="stage" x="215" y="20" width="230" height="260" rx="8"/>
+  <text x="330" y="45" text-anchor="middle" class="b">1. Read screens and paths</text>
+  <rect class="box" x="235" y="60" width="190" height="44" rx="6"/>
+  <text x="330" y="80" text-anchor="middle">Android</text>
+  <text x="330" y="96" text-anchor="middle" class="s">Views, Jetpack Compose</text>
+  <rect class="box" x="235" y="112" width="190" height="44" rx="6"/>
+  <text x="330" y="132" text-anchor="middle">iOS</text>
+  <text x="330" y="148" text-anchor="middle" class="s">UIKit, SwiftUI</text>
+  <rect class="box" x="235" y="164" width="190" height="44" rx="6"/>
+  <text x="330" y="191" text-anchor="middle">Flutter</text>
+  <rect class="box" x="235" y="216" width="190" height="44" rx="6"/>
+  <text x="330" y="243" text-anchor="middle">React Native</text>
+
+  <path class="line" d="M445 150H487" marker-end="url(#a)"/>
+
+  <rect class="stage" x="490" y="90" width="170" height="120" rx="8"/>
+  <text x="575" y="120" text-anchor="middle" class="b">2. Mark scope</text>
+  <text x="575" y="145" text-anchor="middle" class="s">in scope, or out:</text>
+  <text x="575" y="162" text-anchor="middle" class="s">sign-in only, internal,</text>
+  <text x="575" y="179" text-anchor="middle" class="s">payments, unlinked</text>
+
+  <path class="line" d="M660 150H702" marker-end="url(#a)"/>
+
+  <rect class="out" x="705" y="50" width="175" height="200" rx="8"/>
+  <text x="792" y="78" text-anchor="middle" class="b">Screen graph</text>
+  <text x="792" y="110" text-anchor="middle">a short summary</text>
+  <text x="792" y="140" text-anchor="middle">JSON</text>
+  <text x="792" y="170" text-anchor="middle">Graphviz (.dot)</text>
+  <text x="792" y="200" text-anchor="middle">Python objects</text>
+  <text x="792" y="230" text-anchor="middle" class="s">every path names its line</text>
+</svg>

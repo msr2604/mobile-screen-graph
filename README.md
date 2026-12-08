@@ -1,0 +1,110 @@
+# mobile-screen-graph
+
+[![ci](https://github.com/msr2604/mobile-screen-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/msr2604/mobile-screen-graph/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/msr2604/mobile-screen-graph/blob/main/LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/msr2604/mobile-screen-graph/blob/main/CONTRIBUTING.md)
+
+**Point it at a mobile app's source code. It lists every screen, every way to get from
+one screen to another, and which screens a signed-out user can actually reach.**
+
+The command is `screen-graph`. It reads code only: no phone, no build, no AI model, and
+nothing to install besides Python. It is free and open source, made by Mayuresh Raut.
+
+![How it works: the app's source code goes to the reader for how the app is built (Android, iOS, Flutter or React Native), which finds screens and paths; each is marked in scope or out of scope; the result is a screen graph as a summary, JSON, Graphviz or Python objects](https://raw.githubusercontent.com/msr2604/mobile-screen-graph/main/docs/images/how-it-works.svg)
+
+## Why
+
+To know how much of an app a test (by hand, a script or an AI agent) really covered,
+you first need the whole map: how many screens there are, and how they link up. This
+tool draws that map from the code, so you can say "the test reached 41 of 137 screens"
+instead of guessing.
+
+## Try it
+
+```bash
+pip install mobile-screen-graph
+screen-graph wikimedia/apps-android-wikipedia
+```
+
+It clones the Wikipedia Android app from GitHub and prints:
+
+```text
+157 screens (137 in scope), 338 paths (294 in scope)
+start: MainActivity
+out of scope: 7 sign in, 4 internal, 5 unlinked, 4 safety
+note: ...what it could not read, said plainly
+```
+
+More ways to run it:
+
+```bash
+screen-graph ~/code/my-app                                   # a folder on your machine
+screen-graph owner/app --platform ios --framework swiftui    # an iOS app
+screen-graph owner/app --framework flutter --subdir mobile   # the app sits in a subfolder
+screen-graph owner/app --json graph.json --dot graph.dot     # save the whole graph
+dot -Tsvg graph.dot > graph.svg                              # draw it (needs Graphviz)
+```
+
+## What it understands
+
+| App built with | It reads |
+|---|---|
+| Android | activities, fragments and dialogs; Jetpack Compose destinations and route types |
+| iOS | UIKit view controllers; SwiftUI views, sheets and route enums |
+| Flutter | GoRouter, GetX, page routes and named routes |
+| React Native | React Navigation, react-native-navigation, an app's own route switch |
+| Compose Multiplatform | the Android and iOS readers together |
+
+Each folder under [`src/mobile_screen_graph/`](https://github.com/msr2604/mobile-screen-graph/tree/main/src/mobile_screen_graph)
+has a README with the details, and the list of what it cannot read yet.
+
+## What you get back
+
+Every **screen** has a name, a kind, the file and line it is declared on, and a scope.
+Every **path** names the line of code that opens it, so any count can be checked by hand:
+
+```json
+{"src": "MainActivity", "dst": "InitialOnboardingActivity",
+ "sites": ["app/src/main/java/org/wikipedia/main/MainActivity.kt:91"], "scope": "in"}
+```
+
+**Scope** says whether a signed-out user can get there. Out of scope are screens that
+need an account (`sign_in`), developer screens (`internal`), screens no code opens
+(`unlinked`), screens behind paying or publishing (`safety`), and screens a tester
+watching the phone cannot tell apart (`unseen`). Each comes with the reason.
+
+## Use it from Python
+
+```python
+from pathlib import Path
+from mobile_screen_graph import App, Framework, Platform, analyze
+
+app = App(id="wikipedia", framework=Framework.NATIVE)
+graph = analyze(app, Platform.ANDROID, Path("~/code/wiki").expanduser())
+print(graph.summary()["screens_in_scope"], graph.start)
+for path in graph.paths:
+    print(path.src, "->", path.dst, path.sites[0])
+```
+
+`analyze` takes any object with `id`, `framework`, `source_subdir` and `scope_rule`
+attributes, so your own app records work as they are.
+
+## Good to know
+
+- It reads code with patterns, not a compiler. It is fast (seconds for a large app) and
+  honest about its limits: anything it could not follow is listed in the notes, never
+  guessed.
+- Private repositories use your own git sign-in. It never asks for or stores a password.
+- Nothing is sent anywhere. The code stays on your machine.
+
+## How to cite
+
+If it helps your work, please cite it. GitHub's **Cite this repository** button gives the
+entry from [CITATION.cff](https://github.com/msr2604/mobile-screen-graph/blob/main/CITATION.cff).
+
+Author: Mayuresh Raut ([ORCID 0009-0009-4209-4029](https://orcid.org/0009-0009-4209-4029)).
+
+## License
+
+[Apache License 2.0](https://github.com/msr2604/mobile-screen-graph/blob/main/LICENSE). You can use, change and share it freely.
+Copies must keep the [NOTICE](https://github.com/msr2604/mobile-screen-graph/blob/main/NOTICE) file.
