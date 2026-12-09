@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-08)
 
 Fixes from a review, mostly about accuracy. On the Wikipedia app: the same 157 screens;
 311 paths instead of 338 (27 were only reading a screen's constant, like
