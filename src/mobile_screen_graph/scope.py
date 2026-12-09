@@ -46,11 +46,13 @@ SIGN_IN_WORDS = re.compile(
 INTERNAL_WORDS = re.compile(
     r"\b(?:developer|debug\w*|tester|http log|log viewer|app log|play ?ground)\b|^log$")
 # a screen for paying or donating, which opens only by pressing a button a safe test never
-# presses,
-# and the page an app shows once a payment, an order or a published change went through
+# presses, and the page an app shows once a payment, an order or a published change went
+# through. "success" and "thanks" count only as the name's last word before the kind of
+# screen ("EditSuccessActivity", "ThankYouFragment"), so "SuccessStoriesActivity" is kept.
+_SCREEN_KIND = r"(?: (?:activity|fragment|screen|view|dialog|page|sheet|bottom sheet|controller))*"
 SAFETY_WORDS = re.compile(
-    r"\b(?:pay|payment|payments|purchase|checkout|billing|donate|"
-    r"success|receipt|thank ?you|thanks|order confirmation)\b")
+    r"\b(?:pay|payment|payments|purchase|checkout|billing|donate|receipt|order confirmation)\b"
+    rf"|\b(?:success|thank ?you|thanks){_SCREEN_KIND}$")
 # a "signed in?" test, and its opposite. "authorized" is not here: it is what a permission
 # (camera, location) says too.
 SIGNED_IN = re.compile(

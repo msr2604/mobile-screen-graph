@@ -38,9 +38,24 @@ code rather than loosen the rule.
 
 ## Tests
 
-- No test needs the network: apps are a few made-up files in a temporary folder.
+- No test needs the network: apps are a few made-up files in a temporary folder. The one
+  exception, the golden test below, is skipped unless its source is given.
 - Name a test for the behaviour it protects: `test_a_file_is_not_a_source`.
 - A wrong count fixed comes with the small app that showed it (`tests/test_counts.py`).
+
+## The golden test
+
+`tests/test_golden.py` counts the Wikipedia Android app at the commit pinned in
+`tests/golden/wikipedia-android.json` and checks every screen and path. It runs in CI
+(`golden.yml`) when the readers change, and locally with the source at that commit:
+
+```bash
+SCREEN_GRAPH_GOLDEN=/path/to/apps-android-wikipedia make test
+```
+
+When a change moves the counts on purpose, rewrite the file with
+`SCREEN_GRAPH_GOLDEN_WRITE=1` added, check the diff, update the README's example and say
+why in the changelog.
 
 ## Releasing
 

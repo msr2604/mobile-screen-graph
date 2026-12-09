@@ -14,9 +14,10 @@ token written inside a URL is masked in every message.
 
 The source is read on this machine only. Nothing of it is sent anywhere.
 
-When the installed app's version is known, the clone is taken at the tag that matches it,
-so the code that is counted is the code that is running. An existing clone is moved to
-that tag too; when no tag matches, that is said, never passed over in silence. An existing
+When a caller passes the installed app's version (the command line never does), the clone
+is taken at the tag that matches it, so the code that is counted is the code that is
+running. An existing clone is moved to that tag too; when no tag matches, that is said,
+never passed over in silence. An existing
 folder is read only when it is a whole clone of the address asked for. No git command may
 run longer than GIT_SECONDS.
 """

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.1 (2026-12-09)
+
+Fixes from a second review. The Wikipedia counts are unchanged.
+
+- A golden test pins the Wikipedia Android app's counts, every screen's scope and every
+  path at commit 94243dd. A CI workflow (`golden`) fetches that one commit and runs it
+  when the readers change, weekly and by hand.
+- `--rule SCOPE:PATTERN` sets the scope of matching screens and paths from the command
+  line, as `ScopeRule` does from Python. It can be repeated; the first match wins.
+- "success" and "thanks" mark a safety screen only as the name's last word before the kind
+  of screen (`EditSuccessActivity`, `ThankYouFragment`), so `SuccessStoriesActivity` and
+  `ThanksgivingActivity` are kept.
+- A source like `app/scr`, where `app` is a folder here, is said to be a missing folder
+  instead of being cloned from GitHub. The clone message names the cache folder.
+- The exit codes are in `--help` and the README. Platform guessing skips `.build`,
+  `Carthage`, `.dart_tool` and `.venv`.
+- `python -m mobile_screen_graph` is tested. The checkout docstring says the tag matching
+  is for callers that pass a version; the command line never does.
+
 ## 0.3.0 (2026-12-08)
 
 Fixes from a review, mostly about accuracy. On the Wikipedia app: the same 157 screens;

@@ -47,6 +47,7 @@ screen-graph owner/app --platform ios --framework swiftui    # an iOS app
 screen-graph owner/app --update                             # read the newest commit, not the old clone
 screen-graph owner/app --framework flutter --subdir mobile   # the app sits in a subfolder
 screen-graph owner/app --json graph.json --dot graph.dot     # save the whole graph
+screen-graph owner/app --rule in:SuccessStories              # override a scope rule
 dot -Tsvg graph.dot > graph.svg                              # draw it (needs Graphviz)
 ```
 
@@ -118,9 +119,16 @@ attributes, so your own app records work as they are.
   honest about its limits: anything it could not follow is listed in the notes, never
   guessed.
 - Without `--platform`, a folder with no Android app but an Xcode project is read as iOS.
-  Finding no screens at all exits with code 1 and says what to check.
+- Exit codes: 0 when screens were found, 1 when none were (it says what to check), 2 when
+  the source, an option or an output file is wrong.
 - A git address is cloned once and read as it was then; the summary says which commit.
-  Add `--update` to move it to the newest commit first.
+  Add `--update` to move it to the newest commit first. Clones stay in
+  `~/.cache/mobile-screen-graph` (or `--cache`) until you delete that folder.
+- Scope rules read names word by word, so some guesses are wrong: `SuccessStoriesActivity`
+  is kept, but a screen called `TesterActivity` is taken as internal. `--rule SCOPE:PATTERN`
+  (or `ScopeRule` from Python) sets the scope of matching names over the built-in rules.
+- The Wikipedia numbers above are checked by a test at that commit
+  (`tests/test_golden.py`), so a change that moves them is seen.
 - The JSON file names where the app sits inside the repository (`root`), never the folder
   on your machine, so it is safe to share.
 - Private repositories use your own git sign-in. It never asks for or stores a password.

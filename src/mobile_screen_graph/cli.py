@@ -5,6 +5,9 @@
 
 A source that is not a folder is a git address (`owner/name` on GitHub, or any URL git
 takes); it is cloned once into the cache folder and read from there.
+
+Exit codes: 0 when screens were found, 1 when none were, 2 when the source, an option or
+an output file is wrong (the message says which).
 """
 
 import argparse
@@ -17,18 +20,21 @@ from pathlib import Path
 
 from mobile_screen_graph import __version__
 from mobile_screen_graph.analyzer import analyze
-from mobile_screen_graph.checkout import commit_of, ensure_checkout, mask
+from mobile_screen_graph.checkout import SHORT_RX, commit_of, ensure_checkout, mask
 from mobile_screen_graph.errors import SetupError
-from mobile_screen_graph.kinds import App, Framework, Platform
+from mobile_screen_graph.kinds import App, Framework, Platform, ScopeRule
 from mobile_screen_graph.model import Certainty, Scope, SourceMap
 
 CACHE = Path("~/.cache/mobile-screen-graph")
+EPILOG = ("exit codes: 0 screens found, 1 no screens found, 2 a bad source, option or "
+          "output file. Clones are kept in the cache folder until you delete it.")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="screen-graph",
-        description="Count a mobile app's screens and the paths between them from its source.")
+        description="Count a mobile app's screens and the paths between them from its source.",
+        epilog=EPILOG)
     parser.add_argument("source", help="the app's source: a folder, or a git address "
                         "(owner/name on GitHub, or a URL)")
     parser.add_argument("--platform", choices=[p.value for p in Platform], default=None,
@@ -45,6 +51,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update", action="store_true",
                         help="move a clone made earlier to the newest commit first "
                         "(otherwise it is read as it was cloned)")
+    parser.add_argument("--rule", action="append", default=[], metavar="SCOPE:PATTERN",
+                        help="set the scope of screens and paths whose name matches PATTERN "
+                        "(a regular expression; a path's name is 'From -> To'), over the "
+                        "built-in rules. SCOPE is one of: " + ", ".join(s.value for s in Scope)
+                        + ". Repeat it for more rules; the first match wins. Example: "
+                        "--rule in:SuccessStories")
     parser.add_argument("--version", action="version", version=f"screen-graph {__version__}")
     args = parser.parse_args(argv)
     try:
@@ -53,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise SetupError(f"cannot write {out}: no folder {out.parent}")
         folder = source_folder(args.source, args.cache.expanduser(), args.update)
         app = App(folder.resolve().name, Framework.parse(args.framework, "--framework", "app"),
-                  source_subdir=args.subdir)
+                  source_subdir=args.subdir, scope_rule=rules(args.rule))
         platform = Platform(args.platform) if args.platform else guess_platform(
             folder / args.subdir if args.subdir else folder)
         graph = analyze(app, platform, folder, commit_of(folder))
@@ -77,7 +89,20 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-_NOT_APP = {".git", "node_modules", "build", "Pods", ".gradle", "DerivedData"}
+def rules(given: list[str]) -> tuple[ScopeRule, ...]:
+    """`--rule SCOPE:PATTERN` options as scope rules. A bad scope or pattern is refused
+    when the rules are applied, with the rule named."""
+    out = []
+    for rule in given:
+        scope, _, pattern = rule.partition(":")
+        if not pattern:
+            raise SetupError(f"--rule {rule!r}: write it as SCOPE:PATTERN, e.g. in:SuccessStories")
+        out.append(ScopeRule(pattern, scope.strip(), "given with --rule"))
+    return tuple(out)
+
+
+_NOT_APP = {".git", "node_modules", "build", "Pods", ".gradle", "DerivedData", ".build",
+            "Carthage", ".dart_tool", ".venv"}
 
 
 def guess_platform(folder: Path) -> Platform:
@@ -100,8 +125,12 @@ def source_folder(source: str, cache: Path, update: bool = False) -> Path:
         return folder
     if folder.exists():
         raise SetupError(f"{source} is not a folder")
+    first = Path(source).parts[0] if SHORT_RX.match(source) else ""
+    if first and Path(first).is_dir():          # "app/src" mistyped, not a GitHub repository
+        raise SetupError(f"there is no folder {source} (there is a folder {first}). For the "
+                         f"GitHub repository, write https://github.com/{source}")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", mask(source).removesuffix(".git")).strip("_.")
-    print(f"getting {mask(source)} ...", file=sys.stderr)
+    print(f"getting {mask(source)} into {cache / name} ...", file=sys.stderr)
     return ensure_checkout(source, cache / name, update=update)
 
 

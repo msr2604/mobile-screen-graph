@@ -765,3 +765,14 @@ def test_a_version_is_not_matched_to_a_longer_one_or_a_beta_when_its_own_tag_is_
     assert match_tag(["7.5.1", "7.5", "7.5.10"], "7.5") == "7.5"
     assert match_tag(["7.5-beta", "release/7.5"], "7.5") == "release/7.5"
     assert match_tag(["app-7.5-fdroid"], "7.5") == "app-7.5-fdroid"
+
+
+@pytest.mark.parametrize(("name", "safety"), [
+    ("EditSuccessActivity", True), ("PaymentSuccessViewController", True),
+    ("ThanksDialog", True), ("OrderSuccess", True), ("ThankYouBottomSheet", True),
+    ("SuccessStoriesActivity", False), ("SuccessRateView", False),
+    ("ThanksgivingActivity", False), ("ThanksForReadingTipsFragment", False),
+])
+def test_success_and_thanks_count_only_as_the_last_word(name: str, safety: bool) -> None:
+    """"SuccessStoriesActivity" is a page of stories, not the end of a payment."""
+    assert bool(SAFETY_WORDS.search(name_words(name))) is safety

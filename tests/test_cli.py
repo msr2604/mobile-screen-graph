@@ -2,6 +2,7 @@
 and a clear message (exit code 2) for a source it cannot read."""
 
 import json
+import runpy
 from pathlib import Path
 
 import pytest
@@ -80,3 +81,46 @@ def test_something_that_is_neither_a_folder_nor_an_address_is_refused(tmp_path: 
     with pytest.raises(SetupError, match="not a repository address"):
         source_folder("-uhack", tmp_path / "cache")
     assert not (tmp_path / "cache").exists()
+
+
+def test_a_rule_given_on_the_command_line_wins_over_the_name_rules(
+        app: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([str(app)]) == 0
+    assert "1 sign in" in capsys.readouterr().out
+    assert main([str(app), "--rule", "in:^Login"]) == 0
+    assert "out of scope" not in capsys.readouterr().out
+    assert main([str(app), "--rule", "internal:Article", "--rule", "in:Article"]) == 0
+    assert "1 internal" in capsys.readouterr().out          # the first match wins
+
+
+@pytest.mark.parametrize(("rule", "says"), [("Login", "SCOPE:PATTERN"),
+                                            ("maybe:Login", "is not one of"),
+                                            ("in:(", "not a valid pattern")])
+def test_a_bad_rule_is_a_message(app: Path, rule: str, says: str,
+                                 capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([str(app), "--rule", rule]) == 2
+    assert says in capsys.readouterr().err
+
+
+def test_a_mistyped_folder_is_not_taken_for_a_github_repository(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "app").mkdir()
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SetupError, match="there is no folder app/scr"):
+        source_folder("app/scr", tmp_path / "cache")
+    assert not (tmp_path / "cache").exists()
+
+
+def test_the_help_names_the_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "exit codes: 0" in capsys.readouterr().out
+
+
+def test_it_runs_as_a_module(monkeypatch: pytest.MonkeyPatch,
+                             capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("sys.argv", ["screen-graph", "--version"])
+    with pytest.raises(SystemExit) as done:
+        runpy.run_module("mobile_screen_graph", run_name="__main__")
+    assert done.value.code == 0
+    assert capsys.readouterr().out.startswith("screen-graph ")

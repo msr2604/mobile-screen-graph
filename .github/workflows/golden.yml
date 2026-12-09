@@ -1,0 +1,40 @@
+# Counts one real app at one pinned commit and checks the numbers the README publishes
+# (tests/test_golden.py). The app's source is large, so this runs when the readers change,
+# once a week, and by hand, not on every push.
+name: golden
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "tests/golden/**", "tests/test_golden.py"]
+  pull_request:
+    paths: ["src/**", "tests/golden/**", "tests/test_golden.py"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wikipedia:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Fetch the pinned commit only
+        run: |
+          read -r repo commit < <(python -c 'import json; g = json.load(open("tests/golden/wikipedia-android.json")); print(g["repo"], g["commit"])')
+          git init -q "$RUNNER_TEMP/app"
+          git -C "$RUNNER_TEMP/app" fetch -q --depth 1 "https://github.com/$repo.git" "$commit"
+          git -C "$RUNNER_TEMP/app" -c advice.detachedHead=false checkout -q FETCH_HEAD
+      - name: The published counts hold
+        env:
+          SCREEN_GRAPH_GOLDEN: ${{ runner.temp }}/app
+        run: pytest -o addopts="" tests/test_golden.py
