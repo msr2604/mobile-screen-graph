@@ -10,15 +10,16 @@ inside another is part of that one's body.
 import re
 from dataclasses import dataclass, field
 
-from mobile_screen_graph.code import close_of
+from mobile_screen_graph.code import blank_strings, close_of, string_end
 
 NAME = r"[A-Za-z_$][\w$]*"
 _FUNCTION = re.compile(rf"^[ \t]*(export[ \t]+)?(default[ \t]+)?(?:async[ \t]+)?function\b"
                        rf"[ \t]*\*?[ \t]*({NAME})?", re.M)
 _CLASS = re.compile(rf"^[ \t]*(export[ \t]+)?(default[ \t]+)?(?:abstract[ \t]+)?class\b"
                     rf"[ \t]*({NAME})?", re.M)
+# a top-level variable, up to its `=` or the `:` of its type (`type_end` finds the `=`)
 _VARIABLE = re.compile(rf"^[ \t]*(export[ \t]+)?(?:const|let|var)[ \t]+({NAME})[ \t]*"
-                       rf"(?::[^=;\n]*)?=(?!=)", re.M)
+                       rf"(:|=(?![=>]))", re.M)
 _ENUM = re.compile(rf"^[ \t]*(export[ \t]+)?(?:declare[ \t]+)?(?:const[ \t]+)?enum[ \t]+"
                    rf"({NAME})[ \t]*\{{", re.M)
 _DEFAULT = re.compile(r"^[ \t]*export[ \t]+default[ \t]+(?!(?:async[ \t]+)?function\b|"
@@ -69,28 +70,10 @@ class Exports:
 
 def mask_strings(text: str) -> str:
     """`text` with the inside of every string and template literal blanked; quotes, line
-    breaks and every position are kept. A quote that is not closed on its line (an
-    apostrophe in JSX text) ends at the line's end."""
-    out = list(text)
-    i, n = 0, len(text)
-    while i < n:
-        quote = text[i]
-        if quote not in "'\"`":
-            i += 1
-            continue
-        i += 1
-        while i < n and text[i] != quote and (quote == "`" or text[i] != "\n"):
-            if text[i] == "\\" and i + 1 < n:
-                out[i] = " "
-                if text[i + 1] != "\n":
-                    out[i + 1] = " "
-                i += 2
-                continue
-            if text[i] != "\n":
-                out[i] = " "
-            i += 1
-        i += 1
-    return "".join(out)
+    breaks and every position are kept (mobile_screen_graph.code.blank_strings: a template
+    literal's `${...}`, and strings inside it, are blanked with it). A quote that is not
+    closed on its line (an apostrophe in JSX text) ends at the line's end."""
+    return blank_strings(text)
 
 
 def declarations(masked: str) -> list[Span]:
@@ -111,7 +94,9 @@ def declarations(masked: str) -> list[Span]:
         if name and brace >= 0:
             found.append(Span(name, brace, close_of(masked, brace, "{", "}"), m.start()))
     for m in _VARIABLE.finditer(masked):
-        found.append(Span(m.group(2), m.end(), statement_end(masked, m.end()), m.start()))
+        start = m.end() if m.group(3) != ":" else type_end(masked, m.end())
+        if start >= 0:
+            found.append(Span(m.group(2), start, statement_end(masked, start), m.start()))
     for m in _ENUM.finditer(masked):
         brace = m.end() - 1
         found.append(Span(m.group(2), brace, close_of(masked, brace, "{", "}"), m.start()))
@@ -122,14 +107,49 @@ def declarations(masked: str) -> list[Span]:
     return _top_level(masked, found)
 
 
+def type_end(masked: str, start: int) -> int:
+    """After a variable's type, which starts at `start` (just after its `:`): the index
+    after the `=` that gives the variable its value, or -1 when the statement ends first
+    (`let a: number;`). An arrow inside the type (`React.FC<{ onPress: () => void }>`) and
+    a type written over several lines are part of the type."""
+    depth, i, n = 0, start, len(masked)
+    while i < n:
+        ch = masked[i]
+        if ch in "'\"`":
+            i = string_end(masked, i)
+            continue
+        if ch == "=" and masked.startswith("=>", i):
+            i += 2
+            continue
+        if ch in "([{<":
+            depth += 1
+        elif ch in ")]}>":
+            depth -= 1
+            if depth < 0:
+                return -1
+        elif depth == 0 and ch == "=" and not masked.startswith("==", i):
+            return i + 1
+        elif depth == 0 and ch in ";\n" and not masked[start:i].rstrip().endswith(
+                _GOES_ON_AFTER) and not masked[i:].lstrip().startswith(("|", "&", "=", "<")):
+            return -1
+        i += 1
+    return -1
+
+
 def _top_level(masked: str, spans: list[Span]) -> list[Span]:
-    """The spans declared outside every bracket, in order."""
+    """The spans declared outside every bracket, in order. Brackets inside strings are not
+    counted."""
     out: list[Span] = []
     depth, pos = 0, 0
     for span in sorted(spans, key=lambda s: s.at):
-        for ch in masked[pos:span.at]:
+        while pos < span.at:
+            ch = masked[pos]
+            if ch in "'\"`":
+                pos = string_end(masked, pos)
+                continue
             depth += 1 if ch in "([{" else -1 if ch in ")]}" else 0
-        pos = span.at
+            pos += 1
+        pos = max(pos, span.at)
         if depth <= 0 and not (out and out[-1].start <= span.at <= out[-1].end):
             out.append(span)
     return out
@@ -137,11 +157,15 @@ def _top_level(masked: str, spans: list[Span]) -> list[Span]:
 
 def statement_end(masked: str, start: int) -> int:
     """Where the statement going on at `start` ends: a `;` outside brackets, a closing
-    bracket of an enclosing block, or a line break after which nothing goes on."""
+    bracket of an enclosing block, or a line break after which nothing goes on. Strings are
+    skipped whole, so a line break inside a template literal ends nothing."""
     depth = 0
     i, n = start, len(masked)
     while i < n:
         ch = masked[i]
+        if ch in "'\"`":
+            i = string_end(masked, i)
+            continue
         if ch in "([{":
             depth += 1
         elif ch in ")]}":
@@ -156,6 +180,25 @@ def statement_end(masked: str, start: int) -> int:
             if before and not before.endswith(_GOES_ON_AFTER) and not before.endswith("=>") \
                     and not after.startswith(_GOES_ON_BEFORE):
                 return i
+        i += 1
+    return n
+
+
+def tag_end(masked: str, start: int) -> int:
+    """Where the JSX tag whose attributes start at `start` ends (its `>`): brackets and
+    strings in the attributes are skipped, and so is the `>` of an arrow (`=>`)."""
+    depth, i, n = 0, start, len(masked)
+    while i < n:
+        ch = masked[i]
+        if ch in "'\"`":
+            i = string_end(masked, i)
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == ">" and depth == 0 and masked[i - 1] != "=":
+            return i
         i += 1
     return n
 

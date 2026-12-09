@@ -21,6 +21,7 @@ from typing import Any
 
 from mobile_screen_graph import scan, words
 from mobile_screen_graph.code import close_of
+from mobile_screen_graph.lang import js
 from mobile_screen_graph.react_native.modules import Code, Piece
 
 _STRING = r"(['\"`])((?:[^'\"`\\$\n]|\\.)*)\1"
@@ -95,13 +96,7 @@ def _drawn(text: str, masked: str, keys: dict[str, str]) -> list[tuple[int, str]
 def _element_words(text: str, masked: str, start: int, tag: str) -> list[tuple[int, str]]:
     """The words written out between `<Tag ...>` (attributes from `start`) and `</Tag>`:
     plain JSX text, and `{'...'}` strings."""
-    depth, i = 0, start
-    while i < len(masked):                       # the end of the opening tag
-        ch = masked[i]
-        depth += 1 if ch == "{" else -1 if ch == "}" else 0
-        if ch == ">" and depth == 0 and masked[i - 1] != "=":
-            break
-        i += 1
+    i = js.tag_end(masked, start)                # the end of the opening tag
     if i >= len(masked) or masked[i - 1] == "/":
         return []
     close = masked.find(f"</{tag}", i)

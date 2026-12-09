@@ -33,7 +33,8 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from mobile_screen_graph.code import strip_comments
+from mobile_screen_graph.code import lines_of, strip_comments
+from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.model import Scope, SourceMap, SourcePath, SourceScreen
 
 # All three are matched against a name split into words (`name_words`:
@@ -78,11 +79,17 @@ def classify(source: SourceMap, root: Path,
              unnamed: frozenset[str] = frozenset()) -> SourceMap:
     """Set scope and reason on every screen and path of `source` (in place) and return it.
     `helper_links`: extra "A reaches B through a helper class" pairs for the link rule.
-    `app_rules`: the app's reviewed (pattern, scope, why) rules.
+    `app_rules`: the app's reviewed (pattern, scope, why) rules. They come before the rules
+    above and stand after them: a screen or path whose name (a path's is "Source ->
+    Destination") one of them matches gets its scope, `in` included, whatever the names,
+    checks or links say.
     `unnamed`: the kinds of screen the phone does not name, seen by their words only."""
+    rules = _checked(app_rules)
     screens = {s.name: s for s in source.screens}
     for s in source.screens:
         words = name_words(s.name)
+        if _apply(rules, s, s.name):
+            continue                            # a reviewed rule has the last word
         if SIGN_IN_WORDS.search(words):
             _out(s, Scope.SIGN_IN, "its name says sign-in or account")
         elif INTERNAL_WORDS.search(words):
@@ -90,20 +97,47 @@ def classify(source: SourceMap, root: Path,
         elif SAFETY_WORDS.search(words):
             _out(s, Scope.SAFETY, "its name says paying, donating or a finished transaction, "
                                   "which only opens past a safety limit")
-        else:
-            for pattern, scope, why in app_rules:
-                if re.search(pattern, s.name):
-                    _out(s, Scope(scope), f"app rule: {why}")
-                    break
     files: dict[str, list[str]] = {}
     for p in source.paths:
         gates = [g for g in (sign_in_gate(root, site, files) for site in p.sites) if g]
         if gates and len(gates) == len(p.sites):
             _out(p, Scope.SIGN_IN, f"every call site is under a signed-in check: {gates[0]}")
+    for p in source.paths:
+        _apply(rules, p, f"{p.src} -> {p.dst}")
     _spread(source, screens)
     _unlinked(source, screens, helper_links)
     _unseen(source, screens, unnamed)
+    for s in source.screens:                    # the rules stand over what spread from
+        _apply(rules, s, s.name)                # other screens, too
+    for p in source.paths:
+        _apply(rules, p, f"{p.src} -> {p.dst}")
     return source
+
+
+def _checked(app_rules: Sequence[tuple[str, str, str]],
+             ) -> list[tuple[re.Pattern[str], Scope, str]]:
+    """The app's rules, compiled. A bad pattern or scope is a setup mistake, said plainly."""
+    rules = []
+    for pattern, scope, why in app_rules:
+        try:
+            rules.append((re.compile(pattern), Scope(scope), why))
+        except re.error as err:
+            raise SetupError(f"scope rule {pattern!r}: not a valid pattern ({err})") from None
+        except ValueError:
+            raise SetupError(f"scope rule {pattern!r}: scope {scope!r} is not one of "
+                             f"{', '.join(s.value for s in Scope)}") from None
+    return rules
+
+
+def _apply(rules: list[tuple[re.Pattern[str], Scope, str]],
+           item: SourceScreen | SourcePath, name: str) -> bool:
+    """Give `item` the scope of the first app rule matching `name` (a screen's name, or a
+    path's "Source -> Destination"). True when one matched."""
+    for pattern, scope, why in rules:
+        if pattern.search(name):
+            _out(item, scope, f"app rule: {why}")
+            return True
+    return False
 
 
 def name_words(name: str) -> str:
@@ -121,7 +155,7 @@ def sign_in_gate(root: Path, site: str, cache: dict[str, list[str]] | None = Non
     if rel not in cache:
         try:
             code = strip_comments((root / rel).read_text(encoding="utf-8", errors="ignore"))
-            cache[rel] = [_STRING.sub('""', line) for line in code.splitlines()]
+            cache[rel] = [_STRING.sub('""', line) for line in lines_of(code)]
         except OSError:
             cache[rel] = []
     lines = cache[rel]

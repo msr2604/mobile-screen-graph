@@ -2,7 +2,7 @@
 
 import re
 
-from mobile_screen_graph.code import ClassDef, line_of, nesting, split_top, type_name
+from mobile_screen_graph.code import ClassDef, blank_strings, line_of, nesting, split_top, type_name
 
 # modifiers and annotations in any order, then `class Name` (`@AndroidEntryPoint class X`,
 # `@OptIn(Foo::class) internal class Y`); an annotation's arguments may hold one level of
@@ -17,14 +17,19 @@ _CONSTRUCTOR = re.compile(r"\s*(?:@[\w.:]+(?:\([^()\n]*\))?\s+)*"
 
 
 def classes(text: str, rel: str) -> list[ClassDef]:
-    """The classes and objects declared in Kotlin `text` (comments already blanked)."""
-    return [ClassDef(m.group(2), supers(text, m.end()), rel, line_of(text, m.start(2)),
+    """The classes and objects declared in Kotlin `text` (comments already blanked).
+    Brackets are counted with strings blanked: a default value such as `"("` in a
+    constructor does not throw the header off."""
+    masked = blank_strings(text)
+    return [ClassDef(m.group(2), supers(masked, m.end()), rel, line_of(text, m.start(2)),
                      abstract=ABSTRACT.search(m.group(1)) is not None)
-            for m in CLASS_HEAD.finditer(text)]
+            for m in CLASS_HEAD.finditer(masked)]
 
 
 def supers(text: str, start: int) -> tuple[str, ...]:
-    """From just after `class Name`: skip generics and the constructor, read `: A(), B`."""
+    """From just after `class Name`: skip generics (nested too, `<T : Comparable<T>>`) and
+    the constructor, read `: A(), B`. Strings in `text` should be blanked
+    (code.blank_strings)."""
     i, depth = start, 0
     while i < len(text):
         ch = text[i]

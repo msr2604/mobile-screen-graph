@@ -27,8 +27,9 @@ import bisect
 import re
 from dataclasses import dataclass, field
 
-from mobile_screen_graph.code import close_of
+from mobile_screen_graph.code import close_of, string_end
 from mobile_screen_graph.lang import js
+from mobile_screen_graph.react_native.expo import HREF, ExpoRoutes
 from mobile_screen_graph.react_native.modules import Code, Key, Piece
 
 _ARG = (r"(?:(?P<q>['\"`])(?P<lit>[^'\"`\n$]+)(?P=q)|"
@@ -94,8 +95,9 @@ class Found:
 class Reader:
     """Reads the tables, the calls and the start screen of the app's code."""
 
-    def __init__(self, code: Code) -> None:
+    def __init__(self, code: Code, expo: ExpoRoutes | None = None) -> None:
         self.code = code
+        self.expo = expo            # Expo Router's file routes: URLs name their screens
         self.found = Found()
         self.constants = _constants(code)
         self.tab_vars = {m.group(1) for f in code.files.values()
@@ -115,6 +117,11 @@ class Reader:
         owner, _, key = ref.rpartition(".")
         values = self.constants.get((owner, key), set())
         return next(iter(values)) if len(values) == 1 else None
+
+    def skip_jsx(self, rel: str) -> bool:
+        """Expo Router's layouts list their folder's files as `<Stack.Screen name="x" />`
+        to style them; those are file routes (expo.py), not React Navigation screens."""
+        return self.expo is not None and self.expo.holds(rel)
 
     # screens -------------------------------------------------------------------------
 
@@ -145,7 +152,9 @@ class Reader:
 
     def _jsx(self, rel: str) -> None:
         f = self.code.files[rel]
-        initial = {m.group(1): m for m in re.finditer(r"<\s*([\w$]+)\.Navigator\b", f.masked)}
+        if self.skip_jsx(rel):
+            return
+        blocks = _navigator_blocks(f.masked)
         for m in _JSX_SCREEN.finditer(f.masked):
             tag_end = _tag_end(f.masked, m.end())
             attrs = (m.end(), tag_end)
@@ -162,11 +171,11 @@ class Reader:
                 where = (tag_end, close if close >= 0 else tag_end)
             else:
                 where = (tag_end, tag_end)
-            nav_tag = initial.get(m.group(1))
-            nav = navigator(self.found, rel, nav_tag.start() if nav_tag else m.start(),
+            block = _block_of(blocks, m.group(1), m.start())
+            nav = navigator(self.found, rel, block[0] if block else m.start(),
                              m.group(1) in self.tab_vars)
-            if nav_tag is not None and not nav.initial:
-                head = _INITIAL.search(f.text, nav_tag.end(), _tag_end(f.masked, nav_tag.end()))
+            if block is not None and not nav.initial:
+                head = _INITIAL.search(f.text, block[1], _tag_end(f.masked, block[1]))
                 nav.initial = (self.value(head) or "") if head else ""
             self._add(nav, name, rel, m.start(), where)
 
@@ -277,9 +286,31 @@ class Reader:
                     value = self.value(m)
                     if value is not None:
                         found.append((m.start(), value))
+            if self.expo is not None:
+                found = self._urls(rel, found, self.expo)
             found.sort(key=lambda c: c[0])
             self._calls[rel] = ([at for at, _ in found], found)
         return self._calls[rel]
+
+    def _urls(self, rel: str, found: list[tuple[int, str | None]],
+              expo: ExpoRoutes) -> list[tuple[int, str | None]]:
+        """Expo Router: a URL handed to the router names the screen it matches (expo.py),
+        and a URL built at run time (`` `/items/${id}` ``) is read, not left unknown."""
+        f = self.code.files[rel]
+        hits: dict[int, str] = {}
+        for m in HREF.finditer(f.text):
+            if not f.in_string(m.start()):
+                at = m.start("call") if m.group("call") else m.start()
+                hits[at] = expo.match(m.group("url")) or m.group("url")
+        out: list[tuple[int, str | None]] = []
+        for at, name in found:
+            target = name
+            if at in hits:
+                target = hits.pop(at)
+            elif name is not None and name.startswith("/"):
+                target = expo.match(name) or name
+            out.append((at, target))
+        return out + list(hits.items())
 
     def opened(self, piece: Piece) -> list[tuple[int, str | None]]:
         """The calls in `piece` that may open a screen (see `calls`)."""
@@ -297,22 +328,53 @@ def navigator(found: Found, rel: str, at: int, tabs: bool) -> Navigator:
     return nav
 
 
+_NAV_OPEN = re.compile(r"<\s*([\w$]+)\.Navigator\b")
+_NAV_CLOSE = re.compile(r"<\s*/\s*([\w$]+)\.Navigator\s*>")
+Block = tuple[int, int, int]      # a `<X.Navigator>` block: its `<`, its attributes, its end
+
+
+def _navigator_blocks(masked: str) -> dict[str, list[Block]]:
+    """Each `<X.Navigator>...</X.Navigator>` block of a file, by the navigator's variable
+    `X`. One variable (`const Stack = createNativeStackNavigator()`) may draw several
+    navigators, each with its own screens."""
+    marks = sorted([(m.start(), m.group(1), m.end()) for m in _NAV_OPEN.finditer(masked)]
+                   + [(m.start(), m.group(1), -1) for m in _NAV_CLOSE.finditer(masked)])
+    open_: dict[str, list[tuple[int, int]]] = {}
+    blocks: dict[str, list[Block]] = {}
+    for at, var, attrs in marks:
+        if attrs >= 0:
+            end = _tag_end(masked, attrs)
+            if masked[end - 1] == "/":                  # `<X.Navigator />`: no screens
+                blocks.setdefault(var, []).append((at, attrs, end))
+            else:
+                open_.setdefault(var, []).append((at, attrs))
+        elif open_.get(var):
+            start, head = open_[var].pop()
+            blocks.setdefault(var, []).append((start, head, at))
+    for var, left in open_.items():                     # never closed: runs to the end
+        blocks.setdefault(var, []).extend((start, head, len(masked)) for start, head in left)
+    return blocks
+
+
+def _block_of(blocks: dict[str, list[Block]], var: str, at: int) -> Block | None:
+    """The innermost `<var.Navigator>` block holding position `at`; else, for screens
+    written outside any (in a function or fragment of their own), the file's last one."""
+    mine = blocks.get(var, [])
+    holding = [b for b in mine if b[0] <= at <= b[2]]
+    if holding:
+        return max(holding, key=lambda b: b[0])
+    return max(mine, key=lambda b: b[0]) if mine else None
+
+
 def _tag_end(masked: str, start: int) -> int:
     """Where the JSX tag whose attributes start at `start` ends (its `>`)."""
-    depth = 0
-    for i in range(start, len(masked)):
-        ch = masked[i]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-        elif ch == ">" and depth == 0 and masked[i - 1] != "=":
-            return i
-    return len(masked)
+    return js.tag_end(masked, start)
 
 
 def _enclosing(masked: str, at: int) -> int:
-    """The `{` of the object literal that holds position `at`."""
+    """The `{` of the object literal that holds position `at`. `masked` must have its
+    strings blanked (`js.mask_strings`): this walks back, where a string cannot be told
+    from code."""
     depth = 0
     for i in range(at - 1, -1, -1):
         ch = masked[i]
@@ -326,10 +388,14 @@ def _enclosing(masked: str, at: int) -> int:
 
 
 def _value_end(masked: str, start: int) -> int:
-    """Where an object's value starting at `start` ends: the `,` or the closing bracket."""
-    depth = 0
-    for i in range(start, len(masked)):
+    """Where an object's value starting at `start` ends: the `,` or the closing bracket.
+    Strings are skipped whole."""
+    depth, i, n = 0, start, len(masked)
+    while i < n:
         ch = masked[i]
+        if ch in "'\"`":
+            i = string_end(masked, i)
+            continue
         if ch in "([{":
             depth += 1
         elif ch in ")]}":
@@ -338,7 +404,8 @@ def _value_end(masked: str, start: int) -> int:
             depth -= 1
         elif ch == "," and depth == 0:
             return i
-    return len(masked)
+        i += 1
+    return n
 
 
 _KEY = re.compile(rf"\s*(['\"]?)({js.NAME})\1\s*:\s*")

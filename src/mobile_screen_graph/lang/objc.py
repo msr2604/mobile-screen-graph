@@ -4,7 +4,8 @@ import re
 
 from mobile_screen_graph.code import ClassDef, line_of
 
-INTERFACE = re.compile(r"@interface[ \t]+(\w+)[ \t]*:[ \t]*(\w+)")
+# `@interface Foo : Base`, and a generic one, `@interface Foo<ObjectType> : Base`
+INTERFACE = re.compile(r"@interface[ \t]+(\w+)[ \t]*(?:<[^>]*>)?[ \t]*:[ \t]*(\w+)")
 
 
 def classes(text: str, rel: str) -> list[ClassDef]:

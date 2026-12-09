@@ -9,6 +9,7 @@ takes); it is cloned once into the cache folder and read from there.
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import Counter
@@ -30,7 +31,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Count a mobile app's screens and the paths between them from its source.")
     parser.add_argument("source", help="the app's source: a folder, or a git address "
                         "(owner/name on GitHub, or a URL)")
-    parser.add_argument("--platform", choices=[p.value for p in Platform], default="android")
+    parser.add_argument("--platform", choices=[p.value for p in Platform], default=None,
+                        help="which app to read (default: android, or ios when the folder "
+                        "has no Android app but has an iOS one)")
     parser.add_argument("--framework", default="native",
                         help="how the screens are built: " + ", ".join(f.value for f in Framework))
     parser.add_argument("--subdir", default="", help="where the app sits inside the folder")
@@ -39,25 +42,58 @@ def main(argv: list[str] | None = None) -> int:
                         help="write the graph for Graphviz (dot -Tsvg FILE > graph.svg)")
     parser.add_argument("--cache", type=Path, default=CACHE, metavar="FOLDER",
                         help=f"where git addresses are cloned (default {CACHE})")
+    parser.add_argument("--update", action="store_true",
+                        help="move a clone made earlier to the newest commit first "
+                        "(otherwise it is read as it was cloned)")
     parser.add_argument("--version", action="version", version=f"screen-graph {__version__}")
     args = parser.parse_args(argv)
     try:
-        folder = source_folder(args.source, args.cache.expanduser())
+        for out in (args.json, args.dot):       # find a bad output path before the work
+            if out is not None and not out.expanduser().parent.is_dir():
+                raise SetupError(f"cannot write {out}: no folder {out.parent}")
+        folder = source_folder(args.source, args.cache.expanduser(), args.update)
         app = App(folder.resolve().name, Framework.parse(args.framework, "--framework", "app"),
                   source_subdir=args.subdir)
-        graph = analyze(app, Platform(args.platform), folder, commit_of(folder))
+        platform = Platform(args.platform) if args.platform else guess_platform(
+            folder / args.subdir if args.subdir else folder)
+        graph = analyze(app, platform, folder, commit_of(folder))
     except SetupError as err:
         print(f"screen-graph: {err}", file=sys.stderr)
         return 2
     print(summary_text(graph))
-    if args.json:
-        args.json.write_text(json.dumps(graph.to_dict(), indent=1) + "\n", encoding="utf-8")
-    if args.dot:
-        args.dot.write_text(to_dot(graph), encoding="utf-8")
+    try:
+        if args.json:
+            args.json.expanduser().write_text(json.dumps(graph.to_dict(), indent=1) + "\n",
+                                              encoding="utf-8")
+        if args.dot:
+            args.dot.expanduser().write_text(to_dot(graph), encoding="utf-8")
+    except OSError as err:
+        print(f"screen-graph: cannot write the graph: {err}", file=sys.stderr)
+        return 2
+    if not graph.screens:
+        print(f"screen-graph: no {platform.value} screens found in {folder}. Check "
+              "--platform, --framework and --subdir.", file=sys.stderr)
+        return 1
     return 0
 
 
-def source_folder(source: str, cache: Path) -> Path:
+_NOT_APP = {".git", "node_modules", "build", "Pods", ".gradle", "DerivedData"}
+
+
+def guess_platform(folder: Path) -> Platform:
+    """Android, unless the folder holds no Android app (no AndroidManifest.xml) but does
+    hold an iOS one (an Xcode project or Swift package)."""
+    ios = False
+    for here, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in _NOT_APP and not d.endswith(".xcodeproj")]
+        if "AndroidManifest.xml" in files:
+            return Platform.ANDROID
+        ios = ios or "Package.swift" in files or any(
+            d.endswith((".xcodeproj", ".xcworkspace")) for d in os.listdir(here))
+    return Platform.IOS if ios else Platform.ANDROID
+
+
+def source_folder(source: str, cache: Path, update: bool = False) -> Path:
     """The folder to read: `source` itself when it is one, else a clone of it in `cache`."""
     folder = Path(source).expanduser()
     if folder.is_dir():
@@ -66,7 +102,7 @@ def source_folder(source: str, cache: Path) -> Path:
         raise SetupError(f"{source} is not a folder")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", mask(source).removesuffix(".git")).strip("_.")
     print(f"getting {mask(source)} ...", file=sys.stderr)
-    return ensure_checkout(source, cache / name)
+    return ensure_checkout(source, cache / name, update=update)
 
 
 def summary_text(graph: SourceMap) -> str:
@@ -74,6 +110,8 @@ def summary_text(graph: SourceMap) -> str:
     lines = [f"{s['screens']} screens ({s['screens_in_scope']} in scope), "
              f"{s['paths']} paths ({s['paths_in_scope']} in scope)",
              f"start: {graph.start or 'not found'}"]
+    if graph.commit:
+        lines.append(f"read at commit {graph.commit}")
     out = {k.removeprefix("screens_").replace("_", " "): v for k, v in s.items()
            if k.startswith("screens_") and k != "screens_in_scope" and v}
     if out:

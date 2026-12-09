@@ -111,9 +111,12 @@ def changed_files(folder: Path, between: str) -> tuple[list[str], str]:
     return [line for line in listed.splitlines() if line.strip()], where
 
 
-def ensure_checkout(repo: str, dest: Path, version: str = "", explicit: Path | None = None) -> Path:
+def ensure_checkout(repo: str, dest: Path, version: str = "", explicit: Path | None = None,
+                    update: bool = False) -> Path:
     """The folder holding `repo`'s source: `explicit` if given, an existing checkout at
-    `dest`, else a new shallow clone (at the tag matching `version` when there is one)."""
+    `dest`, else a new shallow clone (at the tag matching `version` when there is one).
+    An existing clone is read as it is, unless `update`: then it is first moved to the
+    newest commit of its default branch (when no `version` is asked for)."""
     explicit = explicit if explicit is not None else local_folder(repo)
     if explicit is not None:
         if not explicit.is_dir():
@@ -124,6 +127,9 @@ def ensure_checkout(repo: str, dest: Path, version: str = "", explicit: Path | N
         _check_clone(dest, url)
         if version:
             _move_to(dest, url, version)
+        elif update:
+            git("fetch", "-q", "--depth", "1", "origin", "HEAD", cwd=dest)
+            git("checkout", "-q", "--detach", "FETCH_HEAD", cwd=dest)
         return dest
     tag = match_tag(_remote_tags(url), version)
     if tag:

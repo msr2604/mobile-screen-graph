@@ -29,8 +29,14 @@ _LITERAL = re.compile(r"\"((?:[^\"\\$\n]|\\.)*)\"")
 _SHOWN_LITERAL = re.compile(
     r"(?:\bText\s*\(\s*(?:text\s*=\s*)?|\b(?:title|label|text|contentDescription|placeholder)"
     r"\s*=\s*(?:\{\s*Text\s*\(\s*)?)\"((?:[^\"\\$\n]|\\.)*)\"")
-_PREVIEW = re.compile(r"@Preview\b[^\n]*\n(?:\s*@[\w.]+(?:\([^)\n]*\))?\s*\n)*"
-                      r"\s*(?:(?:private|internal|public)\s+)?fun\s+(\w+)")
+# `@Preview`, more annotations (on its line or the lines after, blank lines between), then
+# `fun Name`. Every piece starts where the one before must end (whitespace, then `@`), so
+# there is one way to read the text and a long run of annotations takes linear time; two
+# `\s*` side by side around a line break would make it exponential.
+_ANNOTATION = r"@[\w.]+(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?"
+_PREVIEW = re.compile(r"@Preview\b(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?"
+                      rf"(?:\s+{_ANNOTATION})*"
+                      r"\s+(?:(?:private|internal|public)\s+)?fun\s+(\w+)")
 CODE_EXTS = (".kt", ".java")
 Spans = list[tuple[str, int, int]]
 

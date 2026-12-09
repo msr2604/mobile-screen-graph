@@ -55,13 +55,19 @@ def analyze(app: AppLike, platform: str, root: Path, commit: str = "") -> Source
     if not code_root.resolve().is_relative_to(root.resolve()):
         raise SetupError(f"app {app.id!r}: source_subdir {app.source_subdir!r} leads out "
                           f"of the source folder {root}")
+    if not code_root.is_dir():
+        raise SetupError(f"app {app.id!r}: source_subdir {app.source_subdir!r} is not a "
+                         f"folder in {root}")
     readers = registry.readers_for(framework, platform)
     if not readers:
         notes.append(f"no reader counts {framework} screens on {platform.label}")
     screens, paths, start = _read(readers, code_root, notes)
     triggers.label(paths, code_root)
     notes += _other_targets(framework, platform, code_root)
-    source = SourceMap(app=app.id, platform=platform.value, root=str(code_root),
+    # where the app sits inside the folder read, never the folder's own place on this
+    # machine: a graph shared with someone else carries no local path
+    source = SourceMap(app=app.id, platform=platform.value,
+                       root=code_root.resolve().relative_to(root.resolve()).as_posix(),
                        commit=commit, start=start, screens=screens, paths=paths,
                        notes=notes)
     exts = tuple(dict.fromkeys(e for r in readers for e in r.code_exts))

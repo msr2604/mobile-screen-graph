@@ -12,7 +12,7 @@ from pathlib import Path
 
 from mobile_screen_graph.kinds import Platform
 from mobile_screen_graph.model import SourcePath, SourceScreen
-from mobile_screen_graph.react_native import modules, routes, texts
+from mobile_screen_graph.react_native import expo, modules, routes, texts
 from mobile_screen_graph.react_native.modules import Key, Piece
 
 _WEB_VIEW = re.compile(r"<\s*\w*WebView\b")
@@ -37,19 +37,29 @@ class ReactNativeReader:
         self._host: list[Piece] = []                 # code around the top navigators
         self._nested: dict[str, list[tuple[str, str]]] = {}   # screen -> (screen, site)
         self._start: list[str] = []
+        self._expo: expo.ExpoRoutes | None = None
 
     def screens(self, root: Path, notes: list[str]) -> list[SourceScreen]:
         code = self._code = modules.read(root)
         if not code.files:
             notes.append("no JavaScript or TypeScript code found for this react-native app")
             return []
-        found = self._routes = routes.Reader(code)
+        files = self._expo = expo.read(root, code)
+        found = self._routes = routes.Reader(code, files)
         found.read()
+        if files is not None:
+            for route in files.routes:
+                found.found.screens.setdefault(route.name, route.keys)
+                found.found.sites.setdefault(route.name, (route.rel, 0))
+                if not route.keys:
+                    found.found.unread.add(route.name)
         self._keep_cases(found)
         names = sorted(found.found.screens)
         stop = {k for keys in found.found.screens.values() for k in keys}
         self._runs = {n: code.runs(found.found.screens[n], stop) for n in names}
         self._place_navigators(found, stop)
+        if files is not None:
+            self._place_files(files, stop)
         screens = [_screen(found, n) for n in names]
         notes += self._notes(root, found)
         if not screens:
@@ -95,6 +105,23 @@ class ReactNativeReader:
         hosts = [k for nav in tops if nav.rel
                  for k in [code.owner(nav.rel, nav.at)] if k is not None]
         self._host = code.runs(hosts, stop) if hosts else []
+
+    def _place_files(self, files: expo.ExpoRoutes, stop: set[Key]) -> None:
+        """Expo Router: the start screen is the one `/` opens, a tab or drawer layout puts
+        its screens one tap from each other, and a layout's own code counts from the start
+        screen."""
+        code = files.code
+        start = files.start()
+        if start is not None:
+            self._start = [start, *(s for s in self._start if s != start)]
+        for rel, at, members in files.tab_groups:
+            site = f"{rel}:{code.files[rel].line(at)}"
+            for screen in members:
+                self._nested.setdefault(screen, []).extend((o, site) for o in members)
+        layouts = [k for rel in files.layouts
+                   for k in [code.exported(rel, "default")] if k is not None]
+        if layouts:
+            self._host = sorted(set(self._host) | set(code.runs(layouts, stop)))
 
     def paths(self, root: Path, mine: list[SourceScreen],
               everyone: list[SourceScreen]) -> list[SourcePath]:
@@ -162,8 +189,16 @@ class ReactNativeReader:
         if modals:
             out.append(f"{modals} modals and dialogs are drawn inside react-native screens; "
                        "they are part of the screen that draws them, not screens of their own")
-        if (root / "app" / "_layout.tsx").is_file() or (root / "app" / "_layout.js").is_file():
-            out.append("Expo Router routes (the files under app/) are not read")
+        layouts = [f"{d}/{n}" for d in expo.ROUTE_DIRS for n in expo.LAYOUT_NAMES
+                   if (root / d / n).is_file()]
+        if self._expo is not None:
+            out.append(f"Expo Router: {len(self._expo.routes)} file routes read from "
+                       f"{self._expo.folder}/; a URL opens the route it matches ([id] "
+                       "matches any value); relative URLs and URLs held in variables are "
+                       "not matched, and layouts other than tabs and drawers add no paths")
+        elif layouts:
+            out.append("Expo Router layouts found (" + ", ".join(layouts) + ") but no "
+                       "route files read; its routes are not counted")
         return out
 
 

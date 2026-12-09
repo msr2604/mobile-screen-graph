@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from mobile_screen_graph import scan
-from mobile_screen_graph.android.resources import XML_REF
+from mobile_screen_graph.android.resources import XML_REF, read_xml
 from mobile_screen_graph.model import SourcePath, SourceScreen
 
 EXTS = (".kt", ".java")
@@ -38,7 +38,7 @@ def _manifests(root: Path) -> list[Path]:
 def manifest_activities(root: Path) -> set[str]:
     names: set[str] = set()
     for manifest in _manifests(root):
-        text = manifest.read_text(encoding="utf-8", errors="ignore")
+        text = read_xml(manifest)
         names |= {m.group(1).split(".")[-1] for m in _ACTIVITY_TAG.finditer(text)}
     return names
 
@@ -48,7 +48,7 @@ def launcher(root: Path) -> str:
     for manifest in _manifests(root):
         if "debug" in manifest.relative_to(root).as_posix().lower():
             continue
-        text = manifest.read_text(encoding="utf-8", errors="ignore")
+        text = read_xml(manifest)
         for block in _LAUNCHER_BLOCK.finditer(text):
             attributes, body = block.group(2), block.group(3) or ""
             if "category.LAUNCHER" not in body:
@@ -120,7 +120,7 @@ def layout_words(root: Path) -> list[str]:
     for path in scan.source_files(root, (".xml",)):
         if path.parent.name.startswith("values"):
             continue
-        xml = path.read_text(encoding="utf-8", errors="ignore")
+        xml = read_xml(path)
         found += [f"{m.group(1)}:{m.group(2)}" for m in XML_REF.finditer(xml)]
         found += [f"literal:{m.group(1)}" for m in _XML_LITERAL.finditer(xml)]
     return found

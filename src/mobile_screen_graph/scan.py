@@ -7,11 +7,12 @@ routed through helpers, a reference that is not navigation) are stated in the RE
 One file is read by `code.py`; each language's declarations by `lang/`.
 """
 
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from mobile_screen_graph.code import ClassDef, read_code
+from mobile_screen_graph.code import ClassDef, blank_strings, lines_of, read_code
 from mobile_screen_graph.lang import parse_classes
 from mobile_screen_graph.scope import name_words
 
@@ -57,10 +58,15 @@ def source_files(root: Path, exts: Iterable[str]) -> list[Path]:
     is not followed (it may point outside the repository), and a file too large to be
     written by hand is left out."""
     wanted = tuple(exts)
-    return sorted(p for p in root.rglob("*")
-                  if p.suffix in wanted and p.is_file() and not p.is_symlink()
-                  and not skipped(p.relative_to(root).as_posix())
-                  and p.stat().st_size <= MAX_FILE_BYTES)
+    found = []
+    for folder, _, names in os.walk(root, followlinks=False):   # the same on every Python
+        for name in names:
+            p = Path(folder) / name
+            if (p.suffix in wanted and not p.is_symlink() and p.is_file()
+                    and not skipped(p.relative_to(root).as_posix())
+                    and p.stat().st_size <= MAX_FILE_BYTES):
+                found.append(p)
+    return sorted(found)
 
 
 def index_classes(root: Path, exts: Iterable[str],
@@ -194,13 +200,21 @@ def helper_links(root: Path, exts: Iterable[str], screen_files: dict[str, str],
     return links
 
 
+# `.NAME` read off a screen's class: a constant (all capitals, not called), or the cell id
+# of a list row; reading one is not opening the screen
+_CONSTANT = re.compile(r"\s*\.\s*(?:Companion\s*\.\s*)?(?:[A-Z][A-Z0-9_]+\b(?!\s*\()|"
+                       r"reuseIdentifier\b)")
+
+
 def find_references(root: Path, owners_by_file: dict[str, list[tuple[str, int]]],
                     names: set[str], exts: Iterable[str]) -> dict[tuple[str, str], list[str]]:
     """(owner screen, referenced screen) -> ["file:line", ...].
 
     A line inside screen A's file that uses screen B as code (`B(`, `B.`, `B::`, `B.self`)
-    outside imports and declarations is taken as "A can open B". `owners_by_file` maps a
-    file to the screens declared in it as (name, line)."""
+    outside imports and declarations is taken as "A can open B". Reading one of B's
+    constants (`B.EXTRA_ID`, `B.Companion.RESULT_OK`, `B.reuseIdentifier`) is not: it
+    opens nothing. `owners_by_file` maps a file to the screens declared in it as (name,
+    line)."""
     if not names:
         return {}
     wanted = tuple(exts)
@@ -212,12 +226,15 @@ def find_references(root: Path, owners_by_file: dict[str, list[tuple[str, int]]]
         if not path.exists() or path.suffix not in wanted:
             continue
         ordered = sorted(owners, key=lambda o: o[1])
-        for number, line in enumerate(read_code(path).splitlines(), 1):
+        # names inside strings (`Text("Tap MoreView() later")`) are words, not code
+        for number, line in enumerate(lines_of(blank_strings(read_code(path))), 1):
             stripped = line.strip()
             if (not stripped or stripped.startswith(("import ", "#import", "@class", "package "))
                     or _DECLARATION.match(stripped)):
                 continue
             for m in ref.finditer(line):
+                if _CONSTANT.match(line, m.end(1)):
+                    continue
                 owner = ordered[0][0]
                 for name, declared_at in ordered:      # nearest declaration above the line
                     if declared_at <= number:

@@ -7,7 +7,11 @@ the file imports under it (`import X from './x'`, `import { a } from '../y'`,
 from`, `export * from`, `export default X`). Only the app's own files are followed: a
 module path starting with `.` or `..`, tried with each extension and as a folder's
 `index` (`./Note` is `Note.tsx`, `Note.android.tsx`, `Note/index.ts`...; `./a.js` is also
-`a.ts`, as TypeScript writes it). A package (`react-native`, `@scope/lib`) is not read.
+`a.ts`, as TypeScript writes it). An import alias is the app's own code too: a
+tsconfig.json or jsconfig.json `compilerOptions.paths` pattern (`"@/*": ["src/*"]`) or
+`baseUrl`, and babel-plugin-module-resolver's `alias` and `root` in babel.config.js or
+.babelrc (`'~': './src'`), read from the root's own files. A package (`react-native`,
+`@scope/lib`) is not read.
 
 What a screen runs is its component and every top-level declaration its code names, and
 so on through what those name: the components it draws, the hooks and helpers it calls.
@@ -15,6 +19,7 @@ Other screens are not entered.
 """
 
 import bisect
+import json
 import posixpath
 import re
 from collections.abc import Iterable, Iterator
@@ -22,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mobile_screen_graph import scan
-from mobile_screen_graph.code import read_code
+from mobile_screen_graph.code import close_of, read_code, strip_comments
 from mobile_screen_graph.lang import js
 
 EXTS = (".tsx", ".ts", ".jsx", ".js")
@@ -57,11 +62,38 @@ class JsFile:
         return self.masked[at] != self.text[at]
 
 
+@dataclass(frozen=True, slots=True)
+class Aliases:
+    """Module paths that mean the app's own folders, as its tsconfig, jsconfig or babel
+    config sets them; every folder is a path from the app's root."""
+
+    patterns: tuple[tuple[str, tuple[str, ...]], ...] = ()   # `@/*` -> (`src/*`, ...)
+    prefixes: tuple[tuple[str, str], ...] = ()                # babel: `~` -> `src`
+    bases: tuple[str, ...] = ()                               # baseUrl, babel `root`
+
+    def bases_for(self, spec: str) -> Iterator[str]:
+        """The paths from the root that module path `spec` may mean, most likely first."""
+        for pattern, targets in self.patterns:
+            head, star, tail = pattern.partition("*")
+            if star and spec.startswith(head) and spec.endswith(tail) \
+                    and len(spec) >= len(head) + len(tail):
+                middle = spec[len(head):len(spec) - len(tail)]
+                yield from (t.replace("*", middle, 1) for t in targets)
+            elif not star and spec == pattern:
+                yield from targets
+        for key, folder in self.prefixes:
+            if spec == key or spec.startswith(key + "/"):
+                yield folder + spec[len(key):]
+        for base in self.bases:
+            yield posixpath.join(base, spec)
+
+
 @dataclass(slots=True)
 class Code:
     """Every file of the app, by its path from the root."""
 
     files: dict[str, JsFile]
+    aliases: Aliases = field(default_factory=Aliases)
     _modules: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     _names: dict[tuple[str, str, str], Key | None] = field(default_factory=dict)
     _edges: dict[Key, tuple[Key, ...]] = field(default_factory=dict)
@@ -85,9 +117,20 @@ class Code:
         return self._modules[rel, spec]
 
     def _find_module(self, rel: str, spec: str) -> list[str]:
-        if not spec.startswith("."):
+        if spec.startswith("."):
+            return self._file(posixpath.join(posixpath.dirname(rel), spec))
+        for path in self.aliases.bases_for(spec):
+            hits = self._file(path)
+            if hits:
+                return hits
+        return []
+
+    def _file(self, path: str) -> list[str]:
+        """The app's files a path from the root means: the file itself, or it with each
+        extension and platform, or its folder's `index`."""
+        base = posixpath.normpath(path)
+        if base == ".." or base.startswith("../"):
             return []
-        base = posixpath.normpath(posixpath.join(posixpath.dirname(rel), spec))
         bases = [base] + ([base[:-len(ext)] for ext in (".js", ".jsx") if base.endswith(ext)])
         for b in bases:
             if b in self.files:
@@ -182,4 +225,65 @@ def read(root: Path) -> Code:
         decls = {s.name: s for s in js.declarations(masked)}
         files[rel] = JsFile(text, masked, [i for i, ch in enumerate(text) if ch == "\n"],
                             decls, {i.local: i for i in js.imports(text)}, js.exports(text))
-    return Code(files)
+    return Code(files, aliases(root))
+
+
+_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+_RESOLVER = re.compile(r"""['"](?:babel-plugin-)?module-resolver['"]""")
+_BABEL_KEY = re.compile(r"""(['"]?)\b(alias|root)\1\s*:\s*([{\[])""")
+_BABEL_PAIR = re.compile(r"""(['"]?)([^'"\s:,{}]+)\1\s*:\s*(['"])([^'"\n]+)\3""")
+_BABEL_ITEM = re.compile(r"""(['"])([^'"\n]+)\1""")
+
+
+def aliases(root: Path) -> Aliases:
+    """The import aliases the app's root config files set (see the module's docstring). A
+    config that cannot be read sets none."""
+    patterns: list[tuple[str, tuple[str, ...]]] = []
+    prefixes: list[tuple[str, str]] = []
+    bases: list[str] = []
+    for name in ("tsconfig.json", "jsconfig.json"):
+        options = _json(root / name).get("compilerOptions")
+        if not isinstance(options, dict):
+            continue
+        base_url = options.get("baseUrl")
+        base = posixpath.normpath(base_url) if isinstance(base_url, str) else "."
+        paths = options.get("paths")
+        if isinstance(paths, dict):
+            for pattern, targets in paths.items():
+                if isinstance(targets, list):
+                    patterns.append((pattern, tuple(
+                        posixpath.normpath(posixpath.join(base, t))
+                        for t in targets if isinstance(t, str))))
+        if isinstance(base_url, str):
+            bases.append(base)
+    for name in ("babel.config.js", "babel.config.cjs", ".babelrc", ".babelrc.js",
+                 "babel.config.json"):
+        path = root / name
+        text = read_code(path) if path.is_file() else ""
+        found = _RESOLVER.search(text)
+        if not found:
+            continue
+        for m in _BABEL_KEY.finditer(text, found.end()):
+            closer = "}" if m.group(3) == "{" else "]"
+            body = text[m.end() - 1:close_of(text, m.end() - 1, m.group(3), closer) + 1]
+            if m.group(2) == "alias":
+                prefixes += [(k, posixpath.normpath(v)) for _, k, _, v in
+                             _BABEL_PAIR.findall(body) if not k.startswith("^")]
+            else:
+                bases += [posixpath.normpath(v) for _, v in _BABEL_ITEM.findall(body)
+                          if "*" not in v]
+        break
+    return Aliases(tuple(patterns), tuple(prefixes), tuple(dict.fromkeys(bases)))
+
+
+def _json(path: Path) -> dict[str, object]:
+    """A JSON config file as written by hand (comments and trailing commas allowed);
+    empty when it is missing or unreadable."""
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(_TRAILING_COMMA.sub(r"\1", strip_comments(
+            path.read_text(encoding="utf-8", errors="ignore"))))
+    except ValueError:
+        return {}
+    return raw if isinstance(raw, dict) else {}

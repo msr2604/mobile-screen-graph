@@ -9,7 +9,7 @@ run. One code base serves Android and iOS, so both read the same.
 | **Takes in** | a folder with the app's `.js`, `.jsx`, `.ts`, `.tsx` code and its English locale file |
 | **Gives back** | React Native screens (`kind = "react_native"`), the paths between them, the start screen, the words only each screen draws, and notes on what it could not read |
 | **Uses a model** | no |
-| **Depends on** | `kinds.py`, `model.py`, `scan.py`, `code.py`, `lang/js.py`, `words.py` |
+| **Depends on** | `kinds.py`, `model.py`, `scan.py`, `code.py`, `lang/js.py`, `words.py` (and `expo.py` for Expo Router) |
 
 ## What it reads
 
@@ -36,6 +36,14 @@ run. One code base serves Android and iOS, so both read the same.
 - **Start screen**: the route the app's state starts on (`DEFAULT_ROUTE = { routeName:
   'Home' }`, `initialState`), else the screen react-native-navigation's `setRoot` shows,
   else the top navigator's `initialRouteName` or its first screen.
+- **Expo Router** (`expo.py`): when the app uses `expo-router`, each file under `app/` or
+  `src/app/` is a screen named by its path (`/`, `/items/[id]`, `/(tabs)/settings`).
+  `_layout`, `_sitemap` and `+` files are not screens. Start: the screen `/` opens. Paths:
+  URLs handed to `router.push/replace/navigate/dismissTo`, `<Link href>`, `<Redirect href>`
+  and `{ pathname }`, matched with groups left out (`[id]` matches any value, `[...rest]`
+  one or more segments). A tabs or drawer layout puts its screens one tap apart.
+- **Import aliases** (`modules.py`): tsconfig/jsconfig `paths` and `baseUrl`, and babel
+  module-resolver `alias` and `root`, mean the app's own files.
 - **Own words** (`texts.py`): text written in a text element (`<Text>Save</Text>`,
   `{'Save'}`), a title or label (`title:`, `headerTitle`, `placeholder`,
   `accessibilityLabel`, `Alert.alert`), and translation calls (`_('…')`, `t('key')`,
@@ -46,8 +54,9 @@ run. One code base serves Android and iOS, so both read the same.
 ## What it cannot read
 
 Said in the source map's notes, never guessed: a route name known only at run time (a
-variable, a parameter), deep links, what a web view inside a screen shows, Expo Router's
-file routes, and a screen drawn by a component that is not the app's own code. Modals and
+variable, a parameter), deep links, what a web view inside a screen shows, Expo Router
+URLs that are relative or held in a variable, route files in a folder named like a test or
+tooling folder (`app/docs/`, `app/scripts/`: skipped like those folders everywhere), and a screen drawn by a component that is not the app's own code. Modals and
 dialogs are part of the screen that draws them. A command or event that navigates
 somewhere else by name (`execute('openSettings')`) is not followed. Test files, mocks, type
 declarations, bundles and web-only files are skipped.

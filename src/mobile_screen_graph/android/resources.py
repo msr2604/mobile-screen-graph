@@ -18,6 +18,16 @@ _RESOURCE = re.compile(
 _ITEM = re.compile(r"<item[^>]*>(.*?)</item>", re.S)
 
 
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def read_xml(path: Path) -> str:
+    """An XML file's text with its comments blanked (line breaks kept): an activity or a
+    string commented out (`<!-- <activity .../> -->`) is not part of the app."""
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    return _XML_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
 def drawn(raw: str) -> str:
     """A resource value as Android draws it: tags dropped, runs of spaces made one (outside
     quotes), escapes read."""
@@ -43,7 +53,7 @@ class Resources:
         for path in sorted(root.rglob("*.xml")):
             if path.parent.name != "values" or scan.skipped(path.relative_to(root).as_posix()):
                 continue
-            for m in _RESOURCE.finditer(path.read_text(encoding="utf-8", errors="ignore")):
+            for m in _RESOURCE.finditer(read_xml(path)):
                 kind = "string" if m.group(1) == "string" else "array"
                 body = m.group(3) or ""
                 values = [body] if kind == "string" else _ITEM.findall(body)

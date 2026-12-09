@@ -29,12 +29,13 @@ screen-graph wikimedia/apps-android-wikipedia
 It clones the Wikipedia Android app from GitHub and prints:
 
 ```text
-157 screens (137 in scope), 338 paths (294 in scope)
+157 screens (137 in scope), 311 paths (269 in scope)
 start: MainActivity
+read at commit 94243dd87dd9
 out of scope: 7 sign in, 4 internal, 5 unlinked, 4 safety
-how sure: 226 paths are navigation calls, 112 only name the screen
-opened by: 109 tap, 22 menu, 6 automatic, 5 link
-opens as: 176 push, 45 modal, 5 replace, 3 tab
+how sure: 244 paths are navigation calls, 67 only name the screen
+opened by: 118 tap, 17 menu, 5 automatic, 4 link
+opens as: 198 push, 41 modal, 5 replace
 note: ...what it could not read, said plainly
 ```
 
@@ -43,6 +44,7 @@ More ways to run it:
 ```bash
 screen-graph ~/code/my-app                                   # a folder on your machine
 screen-graph owner/app --platform ios --framework swiftui    # an iOS app
+screen-graph owner/app --update                             # read the newest commit, not the old clone
 screen-graph owner/app --framework flutter --subdir mobile   # the app sits in a subfolder
 screen-graph owner/app --json graph.json --dot graph.dot     # save the whole graph
 dot -Tsvg graph.dot > graph.svg                              # draw it (needs Graphviz)
@@ -54,8 +56,8 @@ dot -Tsvg graph.dot > graph.svg                              # draw it (needs Gr
 |---|---|
 | Android | activities, fragments and dialogs; Jetpack Compose destinations and route types |
 | iOS | UIKit view controllers; SwiftUI views, sheets and route enums |
-| Flutter | GoRouter, GetX, page routes and named routes |
-| React Native | React Navigation, react-native-navigation, an app's own route switch |
+| Flutter | GoRouter (typed routes too), auto_route, GetX, page routes and named routes |
+| React Native | React Navigation, react-native-navigation, Expo Router (file routes), an app's own route switch |
 | Compose Multiplatform | the Android and iOS readers together |
 
 Each folder under [`src/mobile_screen_graph/`](https://github.com/msr2604/mobile-screen-graph/tree/main/src/mobile_screen_graph)
@@ -89,6 +91,11 @@ need an account (`sign_in`), developer screens (`internal`), screens no code ope
 (`unlinked`), screens behind paying or publishing (`safety`), and screens a tester
 watching the phone cannot tell apart (`unseen`). Each comes with the reason.
 
+When a built-in rule gets your app wrong (a library app's `CheckoutActivity` lends books),
+give `analyze` your own rules: `ScopeRule(pattern, scope, why)`. They match a screen's name,
+or a path's `"Source -> Destination"`, and win over the built-in rules, so scope `in` puts
+a screen back.
+
 ## Use it from Python
 
 ```python
@@ -110,6 +117,12 @@ attributes, so your own app records work as they are.
 - It reads code with patterns, not a compiler. It is fast (seconds for a large app) and
   honest about its limits: anything it could not follow is listed in the notes, never
   guessed.
+- Without `--platform`, a folder with no Android app but an Xcode project is read as iOS.
+  Finding no screens at all exits with code 1 and says what to check.
+- A git address is cloned once and read as it was then; the summary says which commit.
+  Add `--update` to move it to the newest commit first.
+- The JSON file names where the app sits inside the repository (`root`), never the folder
+  on your machine, so it is safe to share.
 - Private repositories use your own git sign-in. It never asks for or stores a password.
 - Nothing is sent anywhere. The code stays on your machine.
 

@@ -8,7 +8,7 @@ a `${...}` written in one, never opens a block.
 import re
 from dataclasses import dataclass
 
-from mobile_screen_graph.code import ClassDef, close_of, line_of, type_name
+from mobile_screen_graph.code import ClassDef, close_of, line_of, string_end, type_name
 
 CLASS_HEAD = re.compile(
     r"^[ \t]*((?:(?:abstract|base|final|sealed|interface|mixin)[ \t]+)*)class[ \t]+(\w+)",
@@ -40,43 +40,55 @@ class Span:
 
 def mask_strings(text: str) -> str:
     """`text` with the inside of every string literal blanked, interpolations included, so
-    brackets can be matched; quotes, line breaks and every position are kept."""
+    brackets can be matched; quotes, line breaks and every position are kept.
+
+    Where a string ends is `code.string_end`'s answer, so a string inside a `${...}` (`'${a
+    ? '}' : 'x'}'`) and triple quotes are known. A raw string (`r'\\'`) is read here: its
+    backslash escapes nothing, which `string_end` cannot know."""
     out = list(text)
     i, n = 0, len(text)
     while i < n:
-        if text[i] in "'\"":
-            i = _blank_string(text, out, i)
-        else:
+        ch = text[i]
+        if ch not in "'\"":
             i += 1
+            continue
+        q = 3 if text.startswith(ch * 3, i) else 1
+        end = string_close(text, i)
+        close = q if end - i >= 2 * q and text[end - q:end] == ch * q else 0
+        for j in range(i + q, end - close):
+            if text[j] != "\n":
+                out[j] = " "
+        i = end
     return "".join(out)
 
 
-def _blank_string(text: str, out: list[str], i: int) -> int:
-    """Blank the string that opens at `i`; return where it ends."""
-    quote = text[i] * 3 if text.startswith(text[i] * 3, i) else text[i]
-    raw = i > 0 and text[i - 1] == "r"
-    i += len(quote)
-    depth = 0
-    while i < len(text):
-        ch = text[i]
-        if depth == 0 and text.startswith(quote, i):
-            return i + len(quote)
-        if depth == 0 and ch == "\n" and len(quote) == 1:
-            return i
-        if ch == "\\" and not raw and i + 1 < len(text):
-            out[i] = " "
-            if text[i + 1] != "\n":
-                out[i + 1] = " "
-            i += 2
-            continue
-        if not raw and text.startswith("${", i):
-            depth += 1
-        elif depth and ch == "}":
-            depth -= 1
-        if ch != "\n":
-            out[i] = " "
-        i += 1
-    return i
+def string_close(text: str, i: int) -> int:
+    """Where the Dart string opening at text[i] ends (the index after its closing quotes),
+    raw strings included."""
+    if is_raw(text, i):
+        return _raw_end(text, i, 3 if text.startswith(text[i] * 3, i) else 1)
+    return string_end(text, i)
+
+
+def is_raw(text: str, i: int) -> bool:
+    """Is the quote at text[i] the start of a raw string (`r'...'`, not `bar'`)?"""
+    return i > 0 and text[i - 1] == "r" and (i < 2 or not (text[i - 2].isalnum()
+                                                           or text[i - 2] in "_$"))
+
+
+def _raw_end(text: str, i: int, q: int) -> int:
+    """The end of the raw string whose quotes (`q` of them) open at text[i]: the next
+    closing quotes, as nothing in it is escaped; a one-quote string stops at a line break."""
+    quote = text[i] * q
+    if q == 3:
+        close = text.find(quote, i + 3)
+        return len(text) if close < 0 else close + 3
+    for j in range(i + 1, len(text)):
+        if text[j] == quote:
+            return j + 1
+        if text[j] == "\n":
+            return j
+    return len(text)
 
 
 def classes(text: str, rel: str) -> list[ClassDef]:
@@ -106,6 +118,8 @@ def _supers(head: str) -> tuple[str, ...]:
 
 
 def _top_commas(text: str) -> list[str]:
+    """Split a class head's list of types on top-level commas. `text` is masked
+    (`mask_strings`), so a comma or `<` in a string is already gone."""
     parts, depth, cur = [], 0, ""
     for ch in text:
         depth += {"<": 1, ">": -1}.get(ch, 0)

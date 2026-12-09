@@ -19,7 +19,7 @@ from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.kinds import App, Framework, Platform, ScopeRule
 from mobile_screen_graph.model import Certainty, Scope, SourceMap, SourcePath, SourceScreen
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = ["App", "AppLike", "Certainty", "Framework", "Platform", "Scope", "ScopeRule",
            "SetupError", "SourceMap", "SourcePath", "SourceScreen", "__version__", "analyze",

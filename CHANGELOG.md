@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Fixes from a review, mostly about accuracy. On the Wikipedia app: the same 157 screens;
+311 paths instead of 338 (27 were only reading a screen's constant, like
+`X.EXTRA_ID`); 244 navigation calls instead of 226.
+
+- Reading code: a `/*` or `//` inside a triple-quoted string, a regex literal, a string
+  template (`"${f("x")}"`, `"\(f("x"))"`) or a Dart raw string no longer blanks the rest of
+  the file. Brackets and commas inside strings are not counted (`Text("}")`). Line numbers
+  split on line breaks only.
+- Paths: reading a screen's constant (`B.EXTRA_ID`, `B.Companion.KEY`, `B.reuseIdentifier`)
+  or naming it inside a string is not a path.
+- How sure: a call only counts for the screen it opens (the look-ahead stops at a line
+  naming another screen or a new function). `launcher.launch(X.newIntent())` is a call.
+  A string `.replace(` is not `replace`; `TextOverflow` is not `menu`.
+- Android: Compose string routes (`startDestination = "home"`, `navigate("detail/1")`,
+  templates and constants); a commented-out manifest activity is ignored; a `when`
+  branch on the next line; route names like `$`, `id` or `String` are no longer screens;
+  Java nested generics; `@Preview` text reading no longer hangs.
+- iOS: Swift class headers over several lines; `extension X: View`; Objective-C generic
+  interfaces; `.m` files use their own line numbers.
+- React Native: Expo Router file routes; import aliases (tsconfig/jsconfig `paths`, babel
+  module-resolver); one `Stack` used for two navigators; a `React.FC<{ f: () => void }>`
+  type no longer hides the component.
+- Flutter: auto_route and go_router typed routes; `initialRoute` sets the start screen;
+  an unreadable start or `onGenerateRoute` is said in the notes.
+- Scope: an app's own `ScopeRule` wins over the built-in rules (scope `in` puts a screen
+  back), applies to paths (`"Source -> Destination"`), and a bad rule is a `SetupError`.
+- Command: without `--platform`, a folder with only an iOS app is read as iOS; no
+  screens found exits 1 and says what to check; a missing `--subdir` or a bad `--json` /
+  `--dot` path is said before any work. The summary names the commit read; `--update`
+  moves an old clone to the newest commit.
+- The graph file: `root` is where the app sits in the repository (no local path);
+  `schema` is 2. Linked folders are never followed, on every Python version.
+
 ## 0.2.0 (2026-12-08)
 
 - Every path now says how sure it is (`certainty`: `call` or `reference`), how it opens

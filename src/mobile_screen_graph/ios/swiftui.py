@@ -61,7 +61,7 @@ def routes(code: SwiftCode) -> Routes:
     for m in code.mappings:
         f = code.files[m.file]
         views = _shown(code, f, m.case, m.start, m.end)
-        if not views and _DRAWS.search(f.text, m.start, m.end):
+        if not views and _DRAWS.search(f.code, m.start, m.end):
             views = [f"{m.enum}.{m.case}"]
             found.places.setdefault(views[0], (m.file, m.line))
         shown = found.shows.setdefault((m.enum, m.case), [])
@@ -85,7 +85,7 @@ def _helped_views(code: SwiftCode, f: SwiftFile, start: int, end: int, depth: in
                   seen: set[tuple[str, int]]) -> list[str]:
     if depth == 0:
         return []
-    used = set(re.findall(r"\b([a-z_]\w*)\b", f.text[start:end]))
+    used = set(re.findall(r"\b([a-z_]\w*)\b", f.code[start:end]))
     out: list[str] = []
     for member in f.members:
         spot = (member.file, member.start)
@@ -98,10 +98,14 @@ def _helped_views(code: SwiftCode, f: SwiftFile, start: int, end: int, depth: in
 
 def screens(code: SwiftCode, found_routes: Routes) -> list[SourceScreen]:
     """The SwiftUI views opened as a screen, by name."""
-    classes = {t.name: t for f in code.files.values() for t in f.types if t.name in code.views}
+    # where a view is declared, not where an extension of it is written
+    classes = {t.name: t for f in code.files.values() for t in f.types
+               if t.name in code.views and t.kind == "extension"}
+    classes |= {t.name: t for f in code.files.values() for t in f.types
+                if t.name in code.views and t.kind != "extension"}
     names: set[str] = set()
     for f in code.files.values():
-        names |= {m.group(1) for m in _SCREEN.finditer(f.text) if m.group(1) in code.views}
+        names |= {m.group(1) for m in _SCREEN.finditer(f.code) if m.group(1) in code.views}
         names |= set(_presented(code, f))
     for shown in found_routes.shows.values():
         names |= set(shown)
@@ -124,7 +128,7 @@ def _presented(code: SwiftCode, f: SwiftFile) -> Iterator[str]:
     """The first view of the app's own that a sheet, cover, popover or navigation
     destination's content makes, also inside an `if let` or a `NavigationStack`, and the
     first one of each `else`."""
-    text = f.text
+    text = f.code
     for m in _PRESENTER.finditer(text):
         at, blocks = m.end(), []
         if text.startswith("(", at):
@@ -153,15 +157,15 @@ def window_root(code: SwiftCode) -> str:
     app's."""
     apps: list[tuple[SwiftFile, str]] = []
     for f in code.files.values():
-        if _OTHER_TARGET.search(f.rel.rpartition("/")[0]) or not _MAIN.search(f.text):
+        if _OTHER_TARGET.search(f.rel.rpartition("/")[0]) or not _MAIN.search(f.code):
             continue
-        app = _APP.search(f.text)
+        app = _APP.search(f.code)
         if app is None:
             return ""                         # a UIKit app delegate starts the app
         apps.append((f, app.group(1)))
     for f, name in apps:
-        body = next((t for t in f.types if t.name == name), None)
-        window = _WINDOW.search(f.text, body.start) if body else None
+        body = next((t for t in f.types if t.name == name and t.kind != "extension"), None)
+        window = _WINDOW.search(f.code, body.start) if body else None
         if body is None or window is None or window.start() > body.end:
             continue
         made = [n for _, n in views_made(code, f, window.end() - 1, body.end)
@@ -262,7 +266,7 @@ def closure(code: SwiftCode, name: str, found_routes: Routes, screens: set[str],
         for at, view in views_made(code, f, span.start, span.end):
             if view not in screens and not inside_other(at, span, stop):
                 todo += [Span(b.file, b.start, b.end) for b in code.bodies(view)]
-        for m in _CALL.finditer(f.text, span.start, span.end):
+        for m in _CALL.finditer(f.code, span.start, span.end):
             body = unique.get(m.group(1))
             if body is not None and not inside_other(m.start(), span, stop) and not (
                     body.file == span.file and span.start <= body.start <= span.end):
@@ -300,7 +304,7 @@ def route_values(code: SwiftCode, f: SwiftFile, start: int, end: int,
         return
     types = "|".join(sorted(map(re.escape, code.route_types), key=len, reverse=True))
     pattern = re.compile(rf"(?<![\w.])(?:({types})\s*)?\.\s*([a-z_]\w*)\b")
-    text = f.text
+    text = f.code
     for m in pattern.finditer(text, start, end):
         enum = m.group(1) or implicit.get(m.group(2), "")
         if not enum or m.group(2) not in code.enums.get(enum, ()):

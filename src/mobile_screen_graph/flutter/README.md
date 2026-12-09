@@ -18,6 +18,11 @@ from the app's Dart code. Code only, regex-level, nothing built or run.
   class), a named-route table entry and `home:`. The screen is the first widget of the
   app's own a builder builds that is not a frame around another (handed a `child:`,
   `body:` or `builder:`); a builder that calls a function is followed two calls deep.
+- **go_router typed routes and auto_route** (`routes.py`): `@TypedGoRoute<HomeRoute>(path:,
+  routes: [...])` names a `GoRouteData` class; what its `build` / `buildPage` builds is
+  the screen. With auto_route, a `@RoutePage()` class is a screen, its route named after
+  it (`HomeScreen` -> `HomeRoute`, `replaceInRouteName`, or `@RoutePage(name:)`), and
+  `AutoRoute(page: X.page, path:)` (nested `children:` too) gives its path.
 - **Pages handed to a navigation wrapper** (`routes.py`): a widget whose own page route
   shows one of its parameters (`NavTile({this.target})` pushing
   `MaterialPageRoute(builder: (_) => target!)`) is a wrapper. Each widget written out as
@@ -33,8 +38,12 @@ from the app's Dart code. Code only, regex-level, nothing built or run.
   to another screen. Calls are `Navigator.push(context, MaterialPageRoute(...))`, and
   `push`, `go`, `pushNamed`, `goNamed`... handed a path (matched against the route table,
   `:id` matching anything), a route name, or a constant or function that names a route's
-  path constant.
-- **Start screen**: GoRouter's `initialLocation`, else its `/` route, and `home:`.
+  path constant. Typed routes: `DetailRoute(id: 1).go(context)` / `.push`, a typed
+  route's `.location`, and auto_route's `context.router.push(DetailRoute())`,
+  `pushRoute`, `navigate`.
+- **Start screen**: the app's `initialRoute:` (MaterialApp, CupertinoApp, GetMaterialApp)
+  or GoRouter's `initialLocation:`, a string or a constant; else `home:` or auto_route's
+  `initial: true`; else the `/` route. One that cannot be resolved is said in the notes.
 - **Own words** (`texts.py`): `Text('...')`, `tooltip: '...'` and the like, and
   `AppLocalizations.of(context).key` / `appLocalizations.key` looked up in the template
   ARB file; kept only when one screen alone draws them.
@@ -43,7 +52,7 @@ from the app's Dart code. Code only, regex-level, nothing built or run.
 
 Said in the source map's notes, never guessed: a route built at run time or handed in,
 dialogs and bottom sheets (shown over a screen, not counted as one), `onGenerateRoute`,
-AutoRoute and Beamer route tables, a page handed to a wrapper in a variable or built at
+Beamer route tables, auto_route tab switching (`AutoTabsRouter`, not a path), a page handed to a wrapper in a variable or built at
 run time (counted), and a use of a class name declared in several files where the file's
 imports do not settle which one is meant (named in the notes, not followed). A page a tab
 shows inside a screen without pushing a route is part of that screen.

@@ -23,7 +23,8 @@ ROOTS = {"UIViewController", "UITableViewController", "UICollectionViewControlle
 CONTAINERS = {"UINavigationController", "UITabBarController"}
 HOSTS = {"UIHostingController"}
 # `class Name<Params>: Base<View>`: the class, its own type parameters, the view it hosts
-_HOST = re.compile(r"\bclass[ \t]+(\w+)[ \t]*(<[^>{\n]*>)?[ \t]*:[ \t]*[\w.]+[ \t]*"
+# (the header may go on to the next line after its colon, as any Swift class header)
+_HOST = re.compile(r"\bclass[ \t]+(\w+)[ \t]*(<[^>{\n]*>)?\s*:\s*[\w.]+[ \t]*"
                    r"<[ \t]*([\w.]+)[ \t]*>")
 
 

@@ -7,6 +7,12 @@ A widget is a screen when it is shown as a route:
 - what a page route builds: `MaterialPageRoute(builder: (_) => X())`,
   `CupertinoPageRoute`, `PageRouteBuilder(pageBuilder: ...)`, an app's own route class
 - an entry of a named-route table, `routes: {'/x': (context) => X()}`, and an app's `home:`
+- go_router's typed routes: `@TypedGoRoute<HomeRoute>(path: '/', routes: [...])` names a
+  `class HomeRoute extends GoRouteData`, and what its `build` (or `buildPage`) builds is
+  the screen
+- auto_route: a class marked `@RoutePage()`. Its route is named after it (`HomeScreen` ->
+  `HomeRoute`, or `@RoutePage(name: ...)`), and `AutoRoute(page: HomeRoute.page, path:
+  ...)` (nested `children:` included) gives that route its path
 - a widget handed to a navigation wrapper: a widget of the app's whose own page route
   shows one of its parameters (`MaterialPageRoute(builder: (_) => target)` in
   `NavTile({this.target})`). Where the app builds `NavTile(target: AboutPage())`, AboutPage
@@ -23,7 +29,13 @@ where), or a call named `push`, `go`, `pushNamed`, `pushReplacement`, `goNamed`.
 route: a path (`'/settings'`, matched against the route table, `:id` matching anything), a
 route name, or a constant or a function that names a route's path constant
 (`AppRoutes.SEARCH()` whose body is `'/${_Routes.SEARCH_PAGE}'`). What none of these
-resolves is counted in the notes, not guessed.
+resolves is counted in the notes, not guessed. A typed route is opened by
+`DetailRoute(id: 1).go(context)` (or `.push`), or by its `.location`; an auto_route route by
+`context.router.push(DetailRoute(id: 1))`, `context.pushRoute(...)`, `navigate(...)`.
+
+The app opens on the app's `initialRoute:` (`MaterialApp`, `CupertinoApp`, GetX's
+`GetMaterialApp`) or GoRouter's `initialLocation:` when one is written, else on `home:` or
+the auto_route route marked `initial: true`, else on the `/` route.
 """
 
 import re
@@ -33,8 +45,21 @@ from dataclasses import dataclass, field
 from mobile_screen_graph import scan
 from mobile_screen_graph.code import close_of
 from mobile_screen_graph.flutter.widgets import Code, Piece
+from mobile_screen_graph.lang import dart
 
-_GO_ROUTE = re.compile(r"(?<![\w.])(GoRoute|GetPage)\s*\(")
+_GO_ROUTE = re.compile(r"(?<![\w.])@?(GoRoute|GetPage|TypedGoRoute|AutoRoute|CustomRoute|"
+                       r"MaterialRoute|CupertinoRoute|AdaptiveRoute)\s*(?:<\s*(\w+)\s*>)?\s*\(")
+_AUTO_ROUTES = frozenset({"AutoRoute", "CustomRoute", "MaterialRoute", "CupertinoRoute",
+                          "AdaptiveRoute"})
+_ROUTE_PAGE = re.compile(r"@RoutePage\b\s*(?:<[^<>(){}]*>)?\s*(\()?")
+_CLASS = re.compile(r"\bclass\s+(\w+)")
+_REPLACE_IN_NAME = re.compile(r"@AutoRouterConfig\s*\(")
+_TYPED_DATA = {"GoRouteData", "RelativeGoRouteData"}
+_NEW = re.compile(r"(?<![\w.$])([A-Z]\w*)\s*(?:<[^<>()]*>)?\s*\(")
+_TYPED_GO = re.compile(r"\s*\.\s*(go|push|pushReplacement|replace)\s*(?:<[^<>()]*>)?\s*\(")
+_APP = re.compile(r"(?<![\w.])(?:MaterialApp|CupertinoApp|WidgetsApp|GetMaterialApp|"
+                  r"GetCupertinoApp)(?:\s*\.\s*router)?\s*\(")
+_ALIAS = re.compile(r"\bconst\s+(?:\w+\s+)?(\w+)\s*=\s*([A-Za-z_][\w.]*)\s*;")
 _PAGE_ROUTE = re.compile(r"(?<![\w.])(\w*PageRoute\w*|PageRouteBuilder)\s*(?:<[^<>()]*>)?\s*\(")
 _ROUTE_TABLE = re.compile(r"\broutes\s*:\s*(?:<[^<>{}]*>\s*)?\{")
 _HOME = re.compile(r"\bhome\s*:")
@@ -42,7 +67,9 @@ _GO_ROUTER = re.compile(r"(?<![\w.])GoRouter\s*\(")
 _NAVIGATES = re.compile(r"(?:\bGet\s*\.\s*(to|toNamed|off|offNamed|offAll|offAllNamed)|"
                         r"\.\s*(push|pushReplacement|replace|go|goNamed|pushNamed|"
                         r"pushReplacementNamed|popAndPushNamed|pushNamedAndRemoveUntil|"
-                        r"pushAndRemoveUntil|restorablePushNamed))\s*(?:<[^<>()]*>)?\s*\(")
+                        r"pushAndRemoveUntil|restorablePushNamed|pushRoute|replaceRoute|"
+                        r"navigate|navigateTo|navigateNamed|pushPath|replacePath|"
+                        r"navigatePath))\s*(?:<[^<>()]*>)?\s*\(")
 _WRAPPER_ARGS = re.compile(r"^\s*(child|body|builder|home)\s*:")
 _DOTTED = re.compile(r"[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*")
 _CONST = re.compile(r"\bconst\s+(?:String\s+)?(\w+)\s*=\s*(['\"])([^'\"$\\\n]*)\2\s*;")
@@ -50,7 +77,7 @@ _RETURN = re.compile(r"\breturn\b|=>")
 _LITERAL = re.compile(r"(['\"])((?:[^'\"\\\n]|\\.)*)\1")
 _DIALOGS = re.compile(r"\b(showDialog|showModalBottomSheet|showCupertinoModalPopup|"
                       r"showGeneralDialog|showCupertinoDialog)\s*(?:<[^<>()]*>)?\s*\(")
-_UNREAD_ROUTERS = re.compile(r"\b(onGenerateRoute|@RoutePage|AutoRoute\s*\(|BeamLocation)\b")
+_UNREAD_ROUTERS = re.compile(r"(?<![\w@])(onGenerateRoute|BeamLocation)\b")
 FOLLOW = 2                     # how many calls deep a builder is followed
 
 
@@ -77,6 +104,7 @@ class Routes:
     wrappers: dict[str, tuple[str, ...]] = field(default_factory=dict)   # widget id -> the
     #                                         parameters whose widget its page route shows
     unread_handed: int = 0           # widgets handed to a wrapper that cannot be read
+    unread_start: int = 0            # `initialRoute:` / `initialLocation:` not resolved
 
 
 def args(masked: str, open_at: int) -> list[tuple[int, int]]:
@@ -130,6 +158,10 @@ class Reader:
         self.route_classes = scan.descendants(code.classes, {"PageRoute", "MaterialPageRoute",
                                                              "CupertinoPageRoute",
                                                              "PageRouteBuilder"})
+        self.typed = scan.descendants(code.classes, _TYPED_DATA)   # GoRouteData classes
+        self.auto_pages: dict[str, list[str]] = {}       # auto_route route name -> screens
+        self._typed_shown: dict[str, list[str]] = {}
+        self._aliases = _aliases(code)
 
     # ---- what a builder shows ----------------------------------------------------------
     def first_widget(self, rel: str, start: int, end: int) -> str:
@@ -173,14 +205,17 @@ class Reader:
 
     # ---- the route table -----------------------------------------------------------
     def read_table(self) -> None:
-        """Every GoRoute / GetPage, named-route table entry and `home:` of the app."""
+        """Every GoRoute / GetPage / typed route / auto_route route, named-route table
+        entry and `home:` of the app."""
+        self.read_route_pages()
         for rel, f in self.code.files.items():
             nest: list[tuple[int, str | None]] = []           # enclosing routes' ends, paths
             for m in _GO_ROUTE.finditer(f.masked):
                 open_at = m.end() - 1
                 while nest and nest[-1][0] < open_at:
                     nest.pop()
-                route = self._go_route(rel, m.group(1), open_at, nest[-1][1] if nest else "")
+                route = self._go_route(rel, m.group(1), m.group(2) or "", open_at,
+                                       nest[-1][1] if nest else "", top=not nest)
                 nest.append((close_of(f.masked, open_at, "(", ")"), route.path))
             for m in _ROUTE_TABLE.finditer(f.masked):
                 self._route_table(rel, m.end() - 1)
@@ -188,24 +223,110 @@ class Reader:
                 end = _value_end(f.masked, m.end())
                 self.found.start += self._add(self._builder(rel, (m.end(), end)))
 
-    def _go_route(self, rel: str, kind: str, open_at: int, parent: str | None) -> Route:
-        """One GoRoute or GetPage, inside the route whose path is `parent` ("" at the top,
-        None when that path cannot be read)."""
+    def _go_route(self, rel: str, kind: str, typed: str, open_at: int, parent: str | None,
+                  top: bool = False) -> Route:
+        """One GoRoute, GetPage, TypedGoRoute (`typed`: its class) or auto_route route,
+        inside the route whose path is `parent` ("" at the top, None when that path cannot
+        be read). `top`: no route encloses it."""
         f = self.code.files[rel]
         values = named(f.masked, args(f.masked, open_at))
-        path_key = "path" if kind == "GoRoute" else "name"
-        path_at = values.get(path_key)
+        path_at = values.get("name" if kind == "GetPage" else "path")
         written = f.text[path_at[0]:path_at[1]] if path_at else ""
-        build = values.get("builder") or values.get("pageBuilder") or values.get("page")
-        screens = self._add(self._builder(rel, build)) if build else []
-        if build and not screens:
+        idents = [_last(d) for d in _DOTTED.findall(_code_of(written))]
+        screens: list[str] = []
+        if kind == "TypedGoRoute":
+            cls = self.code.class_id(rel, typed) if typed else None
+            screens = self._add(self.typed_screens(cls)) if cls else []
+            idents.append(typed)
+            reads_a_build = True
+        elif kind in _AUTO_ROUTES:
+            page = values.get("page")
+            reads_a_build = page is not None
+            if page:
+                route_name, screens = self._auto_page(rel, f.text[page[0]:page[1]])
+                idents.append(route_name)
+            initial = values.get("initial")
+            if top and initial and f.masked[initial[0]:initial[1]].strip() == "true":
+                self.found.start += screens
+        else:
+            build = values.get("builder") or values.get("pageBuilder") or values.get("page")
+            screens = self._add(self._builder(rel, build)) if build else []
+            reads_a_build = build is not None
+        if reads_a_build and not screens:
             self.found.unread_builders += 1
-        name_at = values.get("name") if kind == "GoRoute" else None
+        name_at = values.get("name") if kind != "GetPage" else None
         route = Route(screens, _join(parent, self._literal(written)),
-                      _unquote(f.text[name_at[0]:name_at[1]]) if name_at else "",
-                      [_last(d) for d in _DOTTED.findall(_code_of(written))])
+                      _unquote(f.text[name_at[0]:name_at[1]]) if name_at else "", idents)
         self.found.table.append(route)
         return route
+
+    # ---- typed routes and auto_route ----------------------------------------------
+    def typed_screens(self, cls: str) -> list[str]:
+        """The screens a typed route class (a GoRouteData, by id) shows: what its `build`
+        or `buildPage` builds."""
+        if cls not in self._typed_shown:
+            found: list[str] = []
+            if cls in self.typed:
+                for rel, start, end in self.code.bodies.get(cls, ()):
+                    for method in ("build", "buildPage"):
+                        for piece in self.code.in_file.get((rel, method), ()):
+                            if start <= piece[1] <= end:
+                                found += self.shown(*piece)
+            self._typed_shown[cls] = list(dict.fromkeys(found))
+        return self._typed_shown[cls]
+
+    def read_route_pages(self) -> None:
+        """Every class marked `@RoutePage()` (auto_route) is a screen, known by its route's
+        name (`HomeScreen` -> `HomeRoute`, the replacement `@AutoRouterConfig(
+        replaceInRouteName: ...)` names, or `@RoutePage(name: 'X')`)."""
+        replace = self._replace_in_route_name()
+        for rel, f in self.code.files.items():
+            for m in _ROUTE_PAGE.finditer(f.masked):
+                head = _CLASS.search(f.masked, m.end())
+                if not head or "{" in f.masked[m.end():head.start()]:
+                    continue
+                cls = self.code.class_id(rel, head.group(1))
+                if cls is None:
+                    continue
+                names = _route_names(head.group(1), replace)
+                if m.group(1):
+                    given = named(f.masked, args(f.masked, m.end() - 1)).get("name")
+                    if given:
+                        names = [_unquote(f.text[given[0]:given[1]])]
+                for n in names:
+                    self.auto_pages.setdefault(n, []).append(cls)
+                self._add([cls])
+                self.found.table.append(Route([cls], None, "", names))
+
+    def _replace_in_route_name(self) -> tuple[str, str]:
+        """auto_route's `replaceInRouteName` ('Page|Screen,Route' unless the app's
+        `@AutoRouterConfig` says otherwise): what of a page's class name is replaced, and
+        with what, to name its route."""
+        for f in self.code.files.values():
+            for m in _REPLACE_IN_NAME.finditer(f.masked):
+                value = named(f.masked, args(f.masked, m.end() - 1)).get("replaceInRouteName")
+                if value:
+                    pattern, _, by = _unquote(f.text[value[0]:value[1]]).partition(",")
+                    if by:
+                        return pattern, by
+        return "Page|Screen", "Route"
+
+    def _auto_page(self, rel: str, written: str) -> tuple[str, list[str]]:
+        """An auto_route `page:` value: `HomeRoute.page` (the route of a `@RoutePage`
+        class), or, in older auto_route, the page's class itself. Its route's name and the
+        screens it shows."""
+        dotted = _DOTTED.match(written.strip())
+        if not dotted:
+            return "", []
+        parts = dotted.group(0).replace(" ", "").split(".")
+        if len(parts) > 1 and parts[-1] == "page":
+            return parts[-2], self.auto_pages.get(parts[-2], [])
+        cls = self.code.class_id(rel, parts[-1])
+        if cls in self.code.widgets:
+            for n in _route_names(parts[-1], self._replace_in_route_name()):
+                self.auto_pages.setdefault(n, [cls])
+            return parts[-1], self._add([cls])
+        return parts[-1], self.auto_pages.get(parts[-1], [])
 
     def _route_table(self, rel: str, brace: int) -> None:
         """A named-route table `{'/x': (context) => X(), ...}` whose `{` is at `brace`."""
@@ -337,6 +458,8 @@ class Reader:
     def _navigation(self, piece: Piece) -> Iterator[tuple[int, list[str]]]:
         rel, start, end = piece
         f = self.code.files[rel]
+        if self.typed:
+            yield from self._typed_navigation(piece)
         for m in _NAVIGATES.finditer(f.masked, start, end):
             spans = args(f.masked, m.end() - 1)
             route = _route_argument(f.masked, spans)
@@ -354,9 +477,28 @@ class Reader:
             else:
                 self.found.unresolved += 1
 
-    def resolve(self, rel: str, value: str, by_name: bool = False) -> list[str]:
-        """The screens a route argument (a path, a name, a constant, a call) opens."""
-        value = value.strip()
+    def _typed_navigation(self, piece: Piece) -> Iterator[tuple[int, list[str]]]:
+        """`DetailRoute(id: 1).go(context)` (or `.push`, `.pushReplacement`, `.replace`):
+        a typed route made and opened."""
+        rel, start, end = piece
+        masked = self.code.files[rel].masked
+        for m in _NEW.finditer(masked, start, end):
+            cls = self.code.class_id(rel, m.group(1)) if m.group(1) in self.code.ids_of else None
+            if cls not in self.typed:
+                continue
+            close = close_of(masked, m.end() - 1, "(", ")")
+            if _TYPED_GO.match(masked, close + 1, end):
+                found = self.typed_screens(cls) if cls else []
+                if found:
+                    yield m.start(), found
+                else:
+                    self.found.unresolved += 1
+
+    def resolve(self, rel: str, value: str, by_name: bool = False,
+                depth: int = 0) -> list[str]:
+        """The screens a route argument (a path, a name, a constant, a call) opens. A
+        constant that names another (`INITIAL = Routes.HOME`) is followed."""
+        value = re.sub(r"^const\s+", "", value.strip())
         if value[:1] in "'\"":
             return self._by_literal(self._literal(value), _unquote(value), by_name)
         head = _DOTTED.match(value)
@@ -370,6 +512,8 @@ class Reader:
         if not found:
             for piece in self.code.function(rel, last, receiver):
                 found += self._by_body(piece)
+        if not found and last in self._aliases and depth < 3:
+            found = self.resolve(rel, self._aliases[last], by_name, depth + 1)
         return list(dict.fromkeys(found))
 
     def _by_body(self, piece: Piece) -> list[str]:
@@ -419,16 +563,28 @@ class Reader:
 
     # ---- where the app opens -------------------------------------------------------
     def read_start(self) -> None:
-        """GoRouter's `initialLocation`, else its `/` route; and any `home:` (read with the
-        table)."""
+        """Where the app opens: the app's `initialRoute:` or GoRouter's `initialLocation:`
+        when written; else `home:` or the auto_route route marked `initial: true` (read
+        with the table); else the `/` route."""
+        chosen: list[str] = []
         for rel, f in self.code.files.items():
-            for m in _GO_ROUTER.finditer(f.masked):
-                values = named(f.masked, args(f.masked, m.end() - 1))
-                if "initialLocation" in values:
-                    s, e = values["initialLocation"]
-                    self.found.start += self.resolve(rel, f.text[s:e])
-        if not self.found.start:
+            for regex, key in ((_GO_ROUTER, "initialLocation"), (_APP, "initialRoute")):
+                for m in regex.finditer(f.masked):
+                    value = named(f.masked, args(f.masked, m.end() - 1)).get(key)
+                    if value:
+                        chosen += self._start_at(rel, f.text[value[0]:value[1]])
+        if chosen:
+            self.found.start = list(dict.fromkeys(chosen))
+        elif not self.found.start:
             self.found.start += [s for r in self.found.table if r.path == "/" for s in r.screens]
+
+    def _start_at(self, rel: str, written: str) -> list[str]:
+        """The screens an `initialRoute:` / `initialLocation:` value opens; one that cannot
+        be resolved is counted for the notes (`'/'` is `home:` when no route has it)."""
+        found = self.resolve(rel, written)
+        if not found and self._literal(written) != "/":
+            self.found.unread_start += 1
+        return found
 
     def notes(self) -> list[str]:
         """What a person should know about what was not read."""
@@ -445,6 +601,11 @@ class Reader:
             out.append(f"{len(self.found.wrappers)} flutter widgets open the page they are "
                        "handed (" + ", ".join(sorted(self.found.wrappers)) + "); each page "
                        "handed to one is read as a screen")
+        if self.found.unread_start:
+            out.append(f"{self.found.unread_start} flutter initialRoute / initialLocation "
+                       "values name a route this reader cannot resolve (built at run time, "
+                       "or not in the route table); the start screen is read from home: or "
+                       "the / route instead")
         if self.found.unread_handed:
             out.append(f"{self.found.unread_handed} pages handed to such a widget in "
                        "flutter screens' code are a variable or built at run time; they are "
@@ -472,6 +633,26 @@ def _constants(code: Code) -> dict[str, str]:
         for m in _CONST.finditer(f.text):
             seen.setdefault(m.group(1), set()).add(m.group(3))
     return {name: next(iter(values)) for name, values in seen.items() if len(values) == 1}
+
+
+def _aliases(code: Code) -> dict[str, str]:
+    """`const NAME = Other.NAME;` across the app (a constant that names another), for
+    names declared once."""
+    seen: dict[str, set[str]] = {}
+    for f in code.files.values():
+        for m in _ALIAS.finditer(f.masked):
+            seen.setdefault(m.group(1), set()).add(m.group(2))
+    return {name: next(iter(values)) for name, values in seen.items() if len(values) == 1}
+
+
+def _route_names(cls: str, replace: tuple[str, str]) -> list[str]:
+    """The names auto_route may give the route of page class `cls`: with
+    `replaceInRouteName` applied (`HomeScreen` -> `HomeRoute`), and with `Route` added."""
+    try:
+        replaced = re.sub(replace[0], replace[1], cls)
+    except re.error:
+        replaced = cls
+    return list(dict.fromkeys(n for n in (replaced, cls + "Route") if n != cls))
 
 
 def _returns(masked: str, start: int, end: int) -> list[int]:
@@ -535,21 +716,33 @@ def _route_argument(masked: str, spans: list[tuple[int, int]]) -> tuple[int, int
 
 def _code_of(written: str) -> str:
     """The code in a value, in order: what is outside strings and what is inside a
-    `${...}` written in one. The words of the strings are blanked."""
-    out, quote, depth = [], "", 0
-    for i, ch in enumerate(written):
-        if depth:                                  # inside `${...}`: code
-            depth += {"{": 1, "}": -1}.get(ch, 0)
-            out.append(" " if depth == 0 or ch in "'\"" else ch)
-        elif quote:
-            if ch == quote:
-                quote = ""
-            elif ch == "{" and written[i - 1] == "$":
-                depth = 1
-            out.append(" ")
-        else:
-            quote = ch if ch in "'\"" else ""
-            out.append(" " if quote else ch)
+    `${...}` written in one. The words and quotes of the strings are blanked. Strings end
+    where Dart ends them (`dart.string_close`: escapes, triple quotes, raw strings, a string
+    inside `${...}`), so a quote or `}` among the words moves nothing."""
+    out = list(written)
+    i, n = 0, len(written)
+    while i < n:
+        if written[i] not in "'\"":
+            i += 1
+            continue
+        end = dart.string_close(written, i)
+        raw = dart.is_raw(written, i)
+        if raw:
+            out[i - 1] = " "                        # the `r` of `r'...'` is no code
+        j = i
+        while j < end:
+            if written[j] == "\\" and not raw:
+                out[j:j + 2] = "  "[:len(out[j:j + 2])]
+                j += 2
+            elif written.startswith("${", j) and not raw:
+                close = close_of(written, j + 1, "{", "}")
+                inner = _code_of(written[j + 2:close])
+                out[j:close + 1] = "  " + inner + " "
+                j = close + 1
+            else:
+                out[j] = " "
+                j += 1
+        i = end
     return "".join(out)
 
 

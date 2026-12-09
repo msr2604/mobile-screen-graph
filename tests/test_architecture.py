@@ -25,7 +25,7 @@ ALLOWED: dict[str, set[str]] = {
     "model": set(),
     "words": set(),
     "lang": {"code"},
-    "scope": {"code", "model"},
+    "scope": {"code", "errors", "model"},
     "scan": {"code", "lang", "scope"},
     "reader": {"kinds", "model"},
     **{t: BASE | {"scan", "reader"} for t in TOOLKITS},

@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mobile_screen_graph import scan
-from mobile_screen_graph.code import close_of, read_code, split_top
+from mobile_screen_graph.code import ClassDef, blank_strings, close_of, read_code, split_top
+from mobile_screen_graph.lang import swift
 
 _TYPE = re.compile(r"(?<![\w.])(struct|class|enum|extension|actor)\s+([A-Za-z_]\w*)"
                    r"(?:\s*<[^>{]*>)?[^{};=]*\{")
@@ -53,15 +54,22 @@ class Body:
     file: str
     start: int
     end: int
+    kind: str = ""                       # struct, class, enum, extension, actor (types)
 
 
 @dataclass(slots=True)
 class SwiftFile:
+    """One Swift file. `text` is the code as written (comments blanked), what a screen's
+    words are read from; `code` is the same with what is inside each string blanked, what
+    its structure is read from, so a `Text("}")` or a `"Detail("` in a string is neither a
+    bracket nor a view. Positions are the same in both."""
+
     rel: str
     text: str
     lines: list[int]
     types: list[Body] = field(default_factory=list)
     members: list[Body] = field(default_factory=list)
+    code: str = ""
 
     def line(self, at: int) -> int:
         return bisect.bisect_right(self.lines, at) + 1
@@ -100,11 +108,18 @@ class SwiftCode:
 def read(root: Path) -> SwiftCode:
     """Every Swift file under `root`, read once."""
     files: dict[str, SwiftFile] = {}
+    extended: list[ClassDef] = []
+    declared: dict[str, tuple[str, int]] = {}
     for path in scan.source_files(root, (".swift",)):
         text = read_code(path)
         rel = path.relative_to(root).as_posix()
         files[rel] = _read_file(rel, text)
-    classes = scan.index_classes(root, (".swift",))
+        extended += swift.extensions(text, rel)
+        for name, line in swift.declared_names(text):
+            declared.setdefault(name, (rel, line))
+    # `struct A { }` in one file and `extension A: View { var body ... }` in another is a
+    # view: what extensions conform to is merged into each type's supertypes
+    classes = swift.merge_extensions(scan.index_classes(root, (".swift",)), extended, declared)
     views = scan.descendants(classes, {"View"})
     enums = _enums(files)
     route_types = _route_types(files, enums)
@@ -122,13 +137,15 @@ def _without_previews(text: str) -> str:
 
 def _read_file(rel: str, text: str) -> SwiftFile:
     text = _without_previews(text)
-    f = SwiftFile(rel, text, [i for i, ch in enumerate(text) if ch == "\n"])
+    f = SwiftFile(rel, text, [i for i, ch in enumerate(text) if ch == "\n"],
+                  code=blank_strings(text))
+    text = f.code
     for m in _TYPE.finditer(text):
         before = text[max(0, m.start() - 20):m.start()]
         if re.search(r"\b(?:func|var|let|import)\s*$", before):
             continue
         f.types.append(Body(m.group(2), "", rel, m.end() - 1,
-                            close_of(text, m.end() - 1, "{", "}")))
+                            close_of(text, m.end() - 1, "{", "}"), m.group(1)))
     for m in _FUNC.finditer(text):
         close = close_of(text, m.end() - 1, "(", ")")
         head = re.match(r"[^{}\n]*\{", text[close + 1:])
@@ -147,10 +164,9 @@ def _enums(files: dict[str, SwiftFile]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for f in files.values():
         for t in f.types:
-            head = f.text[max(0, t.start - 200):t.start]
-            if not re.search(rf"\benum\s+{re.escape(t.name)}\b[^{{]*$", head):
+            if t.kind != "enum":
                 continue
-            body = f.text[t.start + 1:t.end]
+            body = f.code[t.start + 1:t.end]
             cases = found.setdefault(t.name, [])
             depth_ok = _top_level(body)
             for m in _CASE_DECL.finditer(body):
@@ -164,7 +180,8 @@ def _enums(files: dict[str, SwiftFile]) -> dict[str, list[str]]:
 
 
 def _top_level(body: str) -> Callable[[int], bool]:
-    """A test: is a position in `body` outside every nested bracket?"""
+    """A test: is a position in `body` outside every nested bracket? `body` is code with
+    its strings blanked (`SwiftFile.code`), so a `"}"` in a string counts for nothing."""
     depth, marks = 0, list[int]()
     for ch in body:
         marks.append(depth)
@@ -178,14 +195,14 @@ def _top_level(body: str) -> Callable[[int], bool]:
 def _route_types(files: dict[str, SwiftFile], enums: dict[str, list[str]]) -> set[str]:
     optionals: dict[str, set[str]] = {}
     for f in files.values():
-        for m in _OPTIONAL_VAR.finditer(f.text):
+        for m in _OPTIONAL_VAR.finditer(f.code):
             optionals.setdefault(m.group(1), set()).add(m.group(2))
     found: set[str] = set()
     for f in files.values():
-        found |= {m.group(1) for m in _FOR_TYPE.finditer(f.text)}
-        found |= {m.group(1) or m.group(2) for m in _STACK_OF.finditer(f.text)}
-        found |= {m.group(1) for m in _APPENDED.finditer(f.text)}
-        for m in _ITEM_SHEET.finditer(f.text):
+        found |= {m.group(1) for m in _FOR_TYPE.finditer(f.code)}
+        found |= {m.group(1) or m.group(2) for m in _STACK_OF.finditer(f.code)}
+        found |= {m.group(1) for m in _APPENDED.finditer(f.code)}
+        for m in _ITEM_SHEET.finditer(f.code):
             found |= optionals.get(m.group(1), set())
     return {t for t in found if enums.get(t)}
 
@@ -205,7 +222,7 @@ def enum_of(names: list[tuple[str, str]], enums: dict[str, list[str]],
 def _mappings(f: SwiftFile, enums: dict[str, list[str]],
               route_types: set[str]) -> list[Mapping]:
     """Each route case shown in this file: its `switch` case blocks and `if case` blocks."""
-    text, found = f.text, []
+    text, found = f.code, []
     if not route_types:
         return []
     for m in _SWITCH.finditer(text):
@@ -248,7 +265,8 @@ def _labels(text: str, start: int, end: int) -> list[tuple[list[tuple[str, str]]
 
 
 def _colon(text: str, start: int, end: int) -> int:
-    """The `:` that ends a case label, outside brackets, or -1."""
+    """The `:` that ends a case label, outside brackets, or -1. `text` has its strings
+    blanked."""
     depth = 0
     for i in range(start, end):
         ch = text[i]
@@ -265,10 +283,10 @@ def views_made(code: SwiftCode, f: SwiftFile, start: int, end: int) -> list[tupl
     """The app's views made between `start` and `end` of a file, in order: (where, name).
     A declaration (`struct Name`) or an extension is not making one."""
     found = []
-    for m in _MADE.finditer(f.text, start, end):
+    for m in _MADE.finditer(f.code, start, end):
         name, at = (m.group(1), m.start(1)) if m.group(1) else (m.group(2), m.start(2))
         if name in code.views and not re.search(
                 r"(?:\b(?:struct|class|enum|extension|protocol|some|any|as\??|is)|->)\s*$",
-                f.text[max(0, at - 20):at]):
+                f.code[max(0, at - 20):at]):
             found.append((at, name))
     return found

@@ -10,6 +10,10 @@ function is read once for where it navigates, and a call to it counts as those n
 calls, made where the call is. An Intent that carries a route to the host activity
 (`putExtra(EXTRA_ROUTE, route)`) is read as navigating there too.
 
+A route may be a string (`composable("detail/{id}")`, `navigate("detail/$id")`, or a
+constant that holds one, `Routes.DETAIL`): a navigate() call goes to the destination whose
+route it fits piece by piece, a `{arg}` or `$x` piece fitting any value (compose_routes).
+
 Without types a call is matched to a function by name: in the same file first, then in the
 file of the class it is called on (`Launcher.open(...)`), then the one file that declares a
 function of that name. A name declared in several files is not followed.
@@ -22,13 +26,13 @@ from pathlib import Path
 
 from mobile_screen_graph import scan
 from mobile_screen_graph.android import compose_routes
-from mobile_screen_graph.code import close_of, read_code, split_top
+from mobile_screen_graph.code import blank_strings, close_of, read_code, split_top
 from mobile_screen_graph.model import SourcePath, SourceScreen
 
 # composable("route") { }, composable<Route>(args) { } and composable<Route> { }
 _DESTINATION = re.compile(r"\b(composable|dialog|bottomSheet)(?:<\s*([\w.]+)\s*>)?\s*([({])")
 # the start destination, or the first route on a back stack the app keeps itself
-_START = re.compile(r"startDestination\s*=\s*([\w.]+)|\b(?:rememberNavBackStack|"
+_START = re.compile(r"startDestination\s*=\s*(\"[^\"\n]*\"|[\w.]+)|\b(?:rememberNavBackStack|"
                     r"mutableStateListOf(?:<[\w.]+>)?)\s*\(\s*([\w.]+)")
 # `fun name(`, `fun Receiver.name(`, `fun <T> Receiver<T>.name(`
 _FUN = re.compile(r"\bfun\s+(?:<[^>\n]*>\s*)?(?:[\w.?]+(?:<[^>\n]*>)?\.)?(\w+)\s*\(")
@@ -43,6 +47,10 @@ _ROUTE_KEY = re.compile(r"(?i)route|destination|screen")
 # the calls that navigate by themselves, and which argument is the route
 _NAVIGATES = {"navigate": 0, "putExtra": 1}
 ROUTE = "<route>"            # a route value handed on (compose_routes.route_values)
+# what a route argument names when it is not a route: a type, or a value the code passes in
+# `Screen.Home.route` names Home; a constant such as `Routes.NAME` is a route itself
+_ROUTE_PROPERTIES = {"route", "value", "name"}
+_NOT_ROUTE_NAMES = {"route", "it", "String", "Int", "Long", "Any", "Boolean", "Unit", "Nothing"}
 
 
 @dataclass(slots=True)
@@ -72,12 +80,20 @@ class _Call:
 @dataclass(slots=True)
 class ComposeFile:
     """One Kotlin file as this reader sees it: its text (comments blanked), the bodies of
-    the destinations declared in it and the functions it declares."""
+    the destinations declared in it and the functions it declares. `masked` is the text
+    with its strings blanked (same positions), to search for code and count brackets on;
+    `routes` the route each destination is declared with, as written (`"detail/{id}"`)."""
 
     text: str
     lines: list[int]                                   # offsets of each newline
     blocks: list[tuple[int, int, str]] = field(default_factory=list)   # destination bodies
     functions: list[Function] = field(default_factory=list)
+    masked: str = ""
+    routes: list[tuple[str, str]] = field(default_factory=list)       # (route, dest key)
+
+    def __post_init__(self) -> None:
+        if not self.masked:
+            self.masked = blank_strings(self.text)
 
     def line(self, at: int) -> int:
         return bisect.bisect_right(self.lines, at) + 1
@@ -94,10 +110,11 @@ def key(name: str) -> str:
 
 
 def _parts(dotted: str) -> list[str]:
-    """A dotted name's parts, without a last part that only says "route":
-    `Screen.Detail.route` and `DetailScreen.ROUTE` are `Detail` and `DetailScreen`."""
+    """A dotted name's parts, without a last part that only reads the route out:
+    `Screen.Detail.route`, `DetailScreen.ROUTE`, `Route.Home.value` and `Screen.Home.name`
+    are `Detail`, `DetailScreen`, `Home` and `Home`."""
     parts = [p for p in dotted.split(".") if p]
-    if len(parts) > 1 and parts[-1].lower() == "route":
+    if len(parts) > 1 and (parts[-1] in _ROUTE_PROPERTIES or parts[-1] == "ROUTE"):
         parts.pop()
     return parts
 
@@ -111,7 +128,8 @@ def _named(dotted: str) -> str:
 
 def _expression_end(text: str, start: int) -> int:
     """Where a `= expression` body that starts at `start` ends: the first line break outside
-    brackets, once something has been written."""
+    brackets, once something has been written. `text` has its strings blanked, so a bracket
+    in a string is not counted."""
     depth = 0
     for i in range(start, len(text)):
         ch = text[i]
@@ -126,16 +144,36 @@ def _expression_end(text: str, start: int) -> int:
     return len(text)
 
 
+def _route_expr(args: str) -> str:
+    """A destination's route argument as written: its first, or the one named `route`."""
+    parts = split_top(args) if args.strip() else []
+    named = [a for a in parts if re.match(r"\s*route\s*=", a)]
+    first = named[0] if named else parts[0] if parts else ""
+    return re.sub(r"^\s*route\s*=\s*", "", first).strip()
+
+
 def _route_name(type_arg: str | None, args: str) -> str:
+    """The name a destination goes by: its route type, the first piece of a string route
+    that names something (`detail` in `"detail/{id}"`), or the constant that holds it. ""
+    when the route names nothing: only run-time pieces (`"$base"`, `"{id}"`), empty, a
+    bare type (`String`), or a plain local value handed in (`id`)."""
     if type_arg:
         return type_arg.split(".")[-1]
-    first = split_top(args)[0] if args.strip() else ""
-    first = re.sub(r"^\s*route\s*=\s*", "", first)
-    if first.strip().startswith(("\"", "'")):
-        literal = re.match(r"\s*\"([^\"/?{]+)", first)
-        return literal.group(1) if literal else ""
-    ids = re.findall(r"[A-Za-z_]\w*", first.split("(")[0])
-    return _named(".".join(ids))
+    first = _route_expr(args)
+    if first.startswith(("\"", "'")):
+        route = compose_routes.literal(first)
+        piece = compose_routes.clean_piece(route) if route is not None else ""
+        if piece:
+            return piece
+        first = compose_routes.first_template(first)   # "${Routes.DETAIL}/{id}"
+    head = re.match(r"\s*([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)", first)
+    if not head:
+        return ""
+    ids = re.findall(r"\w+", head.group(1))
+    if len(ids) == 1 and ids[0][0].islower():
+        return ""                            # a value handed in (`composable(route)`)
+    name = _named(".".join(ids))
+    return "" if name in _NOT_ROUTE_NAMES else name
 
 
 def _resolve(dotted: str, dests: dict[str, SourceScreen]) -> str:
@@ -153,23 +191,28 @@ def find_destinations(rel: str, f: ComposeFile, dests: dict[str, SourceScreen],
     the file's blocks. `twice` collects the names declared in more than one place: each
     is counted once."""
     text = f.text
-    for m in _DESTINATION.finditer(text):
+    for m in _DESTINATION.finditer(f.masked):
         opened = -1
+        route = ""
         if m.group(3) == "(":
             close = close_of(text, m.end() - 1, "(", ")")
             name = _route_name(m.group(2), text[m.end():close])
-            brace = re.match(r"\s*\{", text[close + 1:])
+            if not m.group(2):
+                route = _route_expr(text[m.end():close])
+            brace = re.match(r"\s*\{", f.masked[close + 1:])
             if brace:
                 opened = close + brace.end()
         else:                                # a trailing lambda: only with a typed route
             name = (m.group(2) or "").split(".")[-1]
             opened = m.end() - 1
-        if not name or name in ("route", "it"):
+        if not name or name in _NOT_ROUTE_NAMES:
             continue
         made = SourceScreen(name, "compose", rel, f.line(m.start()))
         first = dests.setdefault(key(name), made)
         if twice is not None and (first.file, first.line) != (made.file, made.line):
             twice.add(first.name)
+        if route:
+            f.routes.append((route, key(name)))
         if opened >= 0:
             f.blocks.append((opened, close_of(text, opened, "{", "}"), key(name)))
 
@@ -190,14 +233,14 @@ def find_functions(rel: str, f: ComposeFile) -> None:
     """The functions declared in a file. One that declares destinations builds the graph and
     is not a helper: calling it opens nothing by itself."""
     text = f.text
-    for m in _FUN.finditer(text):
+    for m in _FUN.finditer(f.masked):
         close = close_of(text, m.end() - 1, "(", ")")
-        head = re.match(r"\s*(?::\s*[^={\n]*?)?\s*([={])", text[close + 1:])
+        head = re.match(r"\s*(?::\s*[^={\n]*?)?\s*([={])", f.masked[close + 1:])
         if head is None or m.group(1) in _NAVIGATES:
             continue                         # no body: abstract or in an interface
         opened = close + 1 + head.start(1)
         end = (close_of(text, opened, "{", "}") if head.group(1) == "{"
-               else _expression_end(text, opened + 1))
+               else _expression_end(f.masked, opened + 1))
         if any(opened <= b[0] <= end for b in f.blocks):
             continue
         params = [p.group(1) for part in split_top(text[m.end():close])
@@ -234,7 +277,7 @@ def called_functions(rel: str, f: ComposeFile, names: Names, start: int, end: in
                      ) -> list[tuple[int, Function]]:
     """The functions code between `start` and `end` of a file calls, by name (as the
     module's docstring says), with where each call is."""
-    text, found = f.text, []
+    text, found = f.masked, []
     for m in _CALL.finditer(text, start, end):
         before = text[max(0, m.start() - 80):m.start()]
         if _DECLARED.search(before):
@@ -250,8 +293,8 @@ def _calls(rel: str, f: ComposeFile, names: Names,
     text = f.text
     calls = [_Call(rel, at, ROUTE, [route]) for at, route
              in compose_routes.route_values(text, routes, set(_NAVIGATES))]
-    for m in _CALL.finditer(text):
-        name, before = m.group(1) or m.group(2), text[max(0, m.start() - 80):m.start()]
+    for m in _CALL.finditer(f.masked):
+        name, before = m.group(1) or m.group(2), f.masked[max(0, m.start() - 80):m.start()]
         if _DECLARED.search(before):
             continue
         receiver = _RECEIVER.search(before) if m.group(1) else None
@@ -269,17 +312,29 @@ def _calls(rel: str, f: ComposeFile, names: Names,
 
 
 def _argument(call: _Call, index: int, param: str) -> str:
-    """The route expression handed to parameter `param` (at `index`) by a call."""
+    """The route expression handed to parameter `param` (at `index`) by a call: a dotted
+    name, or a string as written."""
     named = [a for a in call.args if re.match(rf"\s*{re.escape(param)}\s*=", a)]
     arg = (named[0].split("=", 1)[1] if named
            else call.args[index] if index < len(call.args) else "")
     arg = re.sub(r"^\s*route\s*=", "", arg)
+    if arg.lstrip().startswith("\""):
+        return arg.strip()                   # a string route, matched by its pieces
     found = re.match(r"\s*([\w.]+)", arg)
     return found.group(1) if found else ""
 
 
-def _targets(call: _Call, dests: dict[str, SourceScreen],
-             params: list[str]) -> tuple[set[str], set[int]]:
+def _route_targets(route: str, dests: dict[str, SourceScreen],
+                   strings: compose_routes.StringRoutes) -> set[str]:
+    """The destinations a route expression opens: one it names (`Routes.HOME`), else the
+    string routes it fits (`"detail/$id"`, or a constant that holds a string)."""
+    if not route.startswith("\"") and (target := _resolve(route, dests)):
+        return {target}
+    return strings.match(route)
+
+
+def _targets(call: _Call, dests: dict[str, SourceScreen], params: list[str],
+             strings: compose_routes.StringRoutes) -> tuple[set[str], set[int]]:
     """Where a call goes, and which of the calling function's `params` it hands on as the
     route (so that function is a wrapper too)."""
     if call.name == ROUTE:
@@ -294,8 +349,8 @@ def _targets(call: _Call, dests: dict[str, SourceScreen],
     for route in routes:
         if route in params:
             handed.add(params.index(route))
-        elif target := _resolve(route, dests):
-            found.add(target)
+        else:
+            found |= _route_targets(route, dests, strings)
     return found, handed
 
 
@@ -309,7 +364,7 @@ def _innermost(at: int, f: ComposeFile) -> str | Function | None:
 
 
 def _settle(calls: list[tuple[_Call, str | Function | None]],
-            dests: dict[str, SourceScreen]) -> None:
+            dests: dict[str, SourceScreen], strings: compose_routes.StringRoutes) -> None:
     """Work out where each function goes, through functions that call functions, until
     nothing changes."""
     for _ in range(len(calls) + 1):
@@ -317,7 +372,7 @@ def _settle(calls: list[tuple[_Call, str | Function | None]],
         for call, owner in calls:
             if not isinstance(owner, Function):
                 continue
-            found, handed = _targets(call, dests, owner.params)
+            found, handed = _targets(call, dests, owner.params, strings)
             if not found <= owner.dests or not handed <= owner.forwards:
                 owner.dests |= found
                 owner.forwards |= handed
@@ -327,14 +382,14 @@ def _settle(calls: list[tuple[_Call, str | Function | None]],
 
 
 def _edges(files: dict[str, ComposeFile], dests: dict[str, SourceScreen], start: str,
-           routes: compose_routes.RouteTypes, notes: list[str],
-           ) -> dict[tuple[str, str], SourcePath]:
+           routes: compose_routes.RouteTypes, strings: compose_routes.StringRoutes,
+           notes: list[str]) -> dict[tuple[str, str], SourcePath]:
     for rel, f in files.items():
         find_functions(rel, f)
     names = Names(files)
     calls = [(c, _innermost(c.at, f)) for rel, f in files.items()
              for c in _calls(rel, f, names, routes)]
-    _settle(calls, dests)
+    _settle(calls, dests, strings)
     called = {id(h) for c, _ in calls for h in c.helpers}
     edges: dict[tuple[str, str], SourcePath] = {}
     unread = 0
@@ -342,12 +397,12 @@ def _edges(files: dict[str, ComposeFile], dests: dict[str, SourceScreen], start:
         if isinstance(owner, Function) and id(owner) in called:
             continue                         # counted where that function is called
         if call.name == ROUTE and not isinstance(owner, str):
-            unread += bool(_targets(call, dests, [])[0])
+            unread += bool(_targets(call, dests, [], strings)[0])
             continue                         # a route value outside every screen's code
         # outside every destination, and in nothing the code calls by name: the code that
         # runs as the app starts (the host activity), so the start destination
         src = owner if isinstance(owner, str) else start
-        for dst in _targets(call, dests, [])[0]:
+        for dst in _targets(call, dests, [], strings)[0]:
             if src in dests and src != dst:
                 path = edges.setdefault((src, dst), SourcePath(dests[src].name, dests[dst].name))
                 site = f"{call.file}:{files[call.file].line(call.at)}"
@@ -358,6 +413,16 @@ def _edges(files: dict[str, ComposeFile], dests: dict[str, SourceScreen], start:
                      "code and what it calls by name (a view model reached through an "
                      "interface, a deep link): not counted as paths")
     return edges
+
+
+def _start_key(route: str, dests: dict[str, SourceScreen],
+               strings: compose_routes.StringRoutes) -> str:
+    """The start destination's key, from the route the graph starts at: a name
+    (`Routes.HOME`), a string (`"home"`) or a constant that holds one."""
+    found = sorted(_route_targets(route, dests, strings))
+    if found:
+        return found[0]
+    return "" if route.startswith("\"") else key(_named(route))
 
 
 def compose(root: Path, notes: list[str] | None = None,
@@ -379,16 +444,21 @@ def compose(root: Path, notes: list[str] | None = None,
     if twice and notes is not None:
         notes.append(f"Compose: {len(twice)} destination names are declared in more than "
                      f"one place and counted once each: {', '.join(sorted(twice)[:8])}")
+    strings = compose_routes.StringRoutes(
+        compose_routes.string_constants({rel: f.text for rel, f in files.items()}))
     for f in files.values():
-        for first in _START.finditer(f.text):
+        for route, dest in f.routes:
+            strings.add(route, dest)
+    for f in files.values():
+        for first in _START.finditer(f.masked):
             if first.group(1) and not start_name:
-                start_name = first.group(1)
+                start_name = f.text[first.start(1):first.end(1)]
             elif first.group(2) and not back_stack and _resolve(first.group(2), dests):
                 back_stack = first.group(2)        # the first route on the app's back stack
     start_name = start_name or back_stack
-    start = _resolve(start_name, dests) or key(_named(start_name))
-    ordered = sorted(_edges(files, dests, start, routes, [] if notes is None else notes
-                            ).values(),
+    start = _start_key(start_name, dests, strings)
+    ordered = sorted(_edges(files, dests, start, routes, strings,
+                            [] if notes is None else notes).values(),
                      key=lambda p: (p.src, p.dst))
     return (sorted(dests.values(), key=lambda s: s.name), ordered,
             dests[start].name if start in dests else "")

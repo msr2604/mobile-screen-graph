@@ -56,11 +56,14 @@ class SourcePath:
     trigger: str = ""          # tap, menu, automatic, link; "" when not seen
 
 
+SCHEMA = 2      # 2: paths carry certainty, how and trigger; root is relative
+
+
 @dataclass(slots=True)
 class SourceMap:
     app: str
     platform: str
-    root: str
+    root: str                                   # the app's folder in the source ("." = top)
     commit: str
     start: str                                  # the screen the app opens on, if known
     screens: list[SourceScreen]
@@ -97,7 +100,7 @@ class SourceMap:
         return False
 
     def to_dict(self) -> dict[str, Any]:
-        return {"schema": 1, "summary": self.summary(), **asdict(self)}
+        return {"schema": SCHEMA, "summary": self.summary(), **asdict(self)}
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "SourceMap":

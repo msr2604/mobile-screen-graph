@@ -48,7 +48,9 @@ class Framework(StrEnum):
 @dataclass(frozen=True, slots=True)
 class ScopeRule:
     """A reviewed, app-specific scope rule: screens or paths whose name matches `pattern`
-    are given `scope` (sign_in, internal or safety), for the reason `why`."""
+    (a path's name is "Source -> Destination") are given `scope` (in, sign_in, internal,
+    unlinked, safety or unseen), for the reason `why`. It wins over the built-in rules, so
+    `in` puts back a screen a built-in name rule took out."""
 
     pattern: str
     scope: str
