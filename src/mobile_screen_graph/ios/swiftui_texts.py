@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 
 from mobile_screen_graph import scan, words
+from mobile_screen_graph.code import read_text
 from mobile_screen_graph.ios import swiftui
 from mobile_screen_graph.ios.swiftui_code import SwiftCode
 from mobile_screen_graph.model import SourceScreen
@@ -27,7 +28,7 @@ _SHOWN = re.compile(
     r"\bNSLocalizedString\s*\(\s*|\bString\s*\(\s*localized\s*:\s*|"
     r"\.(?:navigationTitle|accessibilityLabel)\s*\(\s*(?:Text\s*\(\s*)?|"
     r"\b(?:title|label|message)\s*:\s*)\"((?:[^\"\\\n]|\\.)*)\"")
-_STRINGS_LINE = re.compile(r"^\s*\"((?:[^\"\\]|\\.)*)\"\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;",
+_STRINGS_LINE = re.compile(r"^[ \t]*\"((?:[^\"\\]|\\.)*)\"\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;",
                            re.M)
 _LANGUAGE_DIRS = ("en.lproj", "Base.lproj")
 
@@ -37,7 +38,7 @@ def table(root: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for path in scan.source_files(root, (".xcstrings",)):
         try:
-            raw = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
+            raw = json.loads(read_text(path))
         except ValueError:
             continue
         source = raw.get("sourceLanguage", "en")
@@ -48,7 +49,7 @@ def table(root: Path) -> dict[str, str]:
     for path in scan.source_files(root, (".strings",)):
         if path.parent.name not in _LANGUAGE_DIRS:
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         for m in _STRINGS_LINE.finditer(text):
             found.setdefault(_unescape(m.group(1)), _unescape(m.group(2)))
     return found

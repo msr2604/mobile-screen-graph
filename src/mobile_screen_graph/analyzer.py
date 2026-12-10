@@ -5,6 +5,7 @@ framework (mobile_screen_graph.registry). This module runs them and puts what th
 together.
 """
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
@@ -12,7 +13,7 @@ from typing import Protocol
 from mobile_screen_graph import registry, scan, scope, triggers
 from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.kinds import Framework, Platform
-from mobile_screen_graph.model import SourceMap, SourcePath, SourceScreen
+from mobile_screen_graph.model import LeftOut, SourceMap, SourcePath, SourceScreen
 from mobile_screen_graph.reader import ToolkitReader
 
 START_PATH = triggers.HOST_SITE    # the site of a path into a later reader's start screen:
@@ -58,6 +59,18 @@ def analyze(app: AppLike, platform: str, root: Path, commit: str = "") -> Source
     if not code_root.is_dir():
         raise SetupError(f"app {app.id!r}: source_subdir {app.source_subdir!r} is not a "
                          f"folder in {root}")
+    with scan.noting() as noted:
+        source = _classified(app, framework, platform, root, code_root, commit, notes)
+    source.left_out = _left_out(noted, code_root)
+    source.notes += _left_out_notes(source.left_out)
+    return source
+
+
+def _classified(app: AppLike, framework: Framework, platform: Platform, root: Path,
+                code_root: Path, commit: str, notes: list[str]) -> SourceMap:
+    """The app's screens and paths as the readers find them, each with its scope."""
+    for name in scan.FRAMEWORK_FILES:      # `detect` read these before the framework was
+        scan.readable(code_root / name, code_root)    # known: one it was refused is noted
     readers = registry.readers_for(framework, platform)
     if not readers:
         notes.append(f"no reader counts {framework} screens on {platform.label}")
@@ -82,6 +95,32 @@ def analyze(app: AppLike, platform: str, root: Path, commit: str = "") -> Source
                           routed=frozenset(routed))
 
 
+def _left_out(noted: dict[str, str], code_root: Path) -> list[LeftOut]:
+    """What `scan.noting` collected, each place written from the app's folder (never its
+    place on this machine)."""
+    top = os.path.abspath(code_root)
+    found = []
+    for place, why in sorted(noted.items()):
+        rel = Path(os.path.relpath(place, top)).as_posix()
+        found.append(LeftOut(f"{rel}/" if os.path.isdir(place) else rel, why))
+    return found
+
+
+def _left_out_notes(left_out: list[LeftOut], most: int = 8) -> list[str]:
+    """What to say about what was not read: one note for the files and folders that are
+    links or too large, one for the folders of tests."""
+    notes = []
+    for said, items in (
+            ("{n} files or folders were not read: ",
+             [f"{x.file} ({x.why})" for x in left_out if x.why != scan.TESTS]),
+            ("{n} folders named as tests were left out: ",
+             [x.file for x in left_out if x.why == scan.TESTS])):
+        if items:
+            more = f" and {len(items) - most} more" if len(items) > most else ""
+            notes.append(said.format(n=len(items)) + ", ".join(items[:most]) + more)
+    return notes
+
+
 def _other_targets(framework: Framework, platform: Platform, root: Path) -> list[str]:
     """A note on the folders left out because their name says they hold another target
     (`scan.OTHER_TARGET`), each with the screens found in it. Each folder is read by itself,
@@ -91,8 +130,7 @@ def _other_targets(framework: Framework, platform: Platform, root: Path) -> list
     exts = {e for reader in registry.readers_for(framework, platform)
             for e in reader.code_exts}
     counts: list[tuple[str, int]] = []
-    for folder in sorted(p for p in root.iterdir()
-                         if p.is_dir() and scan.other_target(f"{p.name}/")):
+    for folder in scan.other_target_folders(root):    # never a linked folder
         if scan.source_files(folder, exts):
             names = {s.name for reader in registry.readers_for(framework, platform)
                      for s in reader.screens(folder, [])}       # fresh readers each time

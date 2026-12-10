@@ -295,7 +295,9 @@ def test_finding_no_screens_is_not_a_success(tmp_path: Path,
                                             capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / "README.md").write_text("hi")
     assert main([str(tmp_path)]) == 1
-    assert "no android screens found" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert f"no screens found in {tmp_path}. Looked for Android screens (views, compose:" in said
+    assert "and iOS screens (uikit, swiftui:" in said
 
 
 def test_a_folder_with_an_android_app_stays_android(app: Path) -> None:

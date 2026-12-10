@@ -1,4 +1,4 @@
-"""React Native gaps a reviewer found: Expo Router's file routes, import aliases, one
+"""React Native: Expo Router's file routes, import aliases, one
 navigator variable drawing two navigators, and a component typed with an arrow inside its
 type. Each is read from a small made-up app."""
 

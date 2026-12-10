@@ -1,4 +1,4 @@
-"""iOS reading mistakes a reviewer found, each kept from coming back: class headers that go
+"""iOS declarations, each case kept from going wrong again: class headers that go
 on to the next line, a view that is a view only through an extension, Objective-C code
 owned by the screen whose `@implementation` holds it, and braces inside strings."""
 

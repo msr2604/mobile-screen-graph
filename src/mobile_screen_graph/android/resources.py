@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from mobile_screen_graph import scan
+from mobile_screen_graph.code import read_text
 
 CODE_REF = re.compile(r"\bR\.(string|array)\.(\w+)")       # in Kotlin or Java
 XML_REF = re.compile(r"@(string|array)/(\w+)")            # in a layout or another value
@@ -19,14 +20,37 @@ _RESOURCE = re.compile(r"<(string|string-array|array)\s+name=\"(\w+)\"[^<>]*>")
 _ITEM = re.compile(r"<(item)[^<>]*>")
 
 
-_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
-
-
 def read_xml(path: Path) -> str:
     """An XML file's text with its comments blanked (line breaks kept): an activity or a
     string commented out (`<!-- <activity .../> -->`) is not part of the app."""
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    return _XML_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    return blank_comments(read_text(path))
+
+
+def blank_comments(text: str) -> str:
+    """`text` with each `<!-- ... -->` blanked. A comment that never closes is left as it
+    is, and nothing after it is looked at again: the text is read once."""
+    out = []
+    at = 0
+    while (start := text.find("<!--", at)) >= 0:
+        end = text.find("-->", start + 4)
+        if end < 0:
+            break
+        out += [text[at:start], re.sub(r"[^\n]", " ", text[start:end + 3])]
+        at = end + 3
+    return "".join(out) + text[at:]
+
+
+def _cdata_as_text(raw: str) -> str:
+    """`raw` with each `<![CDATA[ ... ]]>` replaced by what is inside it."""
+    out = []
+    at = 0
+    while (start := raw.find("<![CDATA[", at)) >= 0:
+        end = raw.find("]]>", start + 9)
+        if end < 0:
+            break
+        out += [raw[at:start], raw[start + 9:end]]
+        at = end + 3
+    return "".join(out) + raw[at:]
 
 
 def elements(text: str, opening: re.Pattern[str]) -> Iterator[tuple[re.Match[str], str]]:
@@ -55,9 +79,10 @@ def elements(text: str, opening: re.Pattern[str]) -> Iterator[tuple[re.Match[str
 
 
 def drawn(raw: str) -> str:
-    """A resource value as Android draws it: tags dropped, runs of spaces made one (outside
-    quotes), escapes read."""
-    raw = html.unescape(re.sub(r"<[^>]+>", "", raw)).strip()    # <b>, <xliff:g>
+    """A resource value as Android draws it: a CDATA section read as its text, tags
+    dropped, runs of spaces made one (outside quotes), escapes read."""
+    # <b>, <xliff:g>; no tag has a `<` inside it, so a `<` that opens none costs nothing
+    raw = html.unescape(re.sub(r"<[^<>]+>", "", _cdata_as_text(raw))).strip()
     quoted = len(raw) >= 2 and raw[0] == raw[-1] == '"'
     raw = raw[1:-1] if quoted else " ".join(raw.split())
     raw = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), raw)

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from mobile_screen_graph import scan, words
-from mobile_screen_graph.code import close_of
+from mobile_screen_graph.code import close_of, read_text
 from mobile_screen_graph.lang import js
 from mobile_screen_graph.react_native.modules import Code, Piece
 
@@ -46,7 +46,7 @@ def english(root: Path) -> dict[str, str]:
              if _LOCALE_FILE.search(p.relative_to(root).as_posix())]
     for path in sorted(paths, key=lambda p: ("en." not in p.name and p.parent.name != "en",
                                              p.as_posix())):
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         if path.suffix == ".po":
             pairs = {_unescape(k): _unescape(v) for k, v in _PO.findall(text) if k and v}
         else:

@@ -219,7 +219,10 @@ def read(root: Path) -> Code:
     files: dict[str, JsFile] = {}
     for path in scan.source_files(root, EXTS):
         rel = path.relative_to(root).as_posix()
-        if _SKIP.search(rel) or path.stat().st_size > MAX_BYTES:
+        if _SKIP.search(rel):
+            continue
+        if path.stat().st_size > MAX_BYTES:
+            scan.leave_out(path, "over 1 MB")
             continue
         text = read_code(path)
         masked = js.mask_strings(text)

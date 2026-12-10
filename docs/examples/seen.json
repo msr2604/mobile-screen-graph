@@ -1,0 +1,6 @@
+[
+ [{"screens": ["MainActivity"], "reopened": true}, {"screens": ["SettingsActivity"]},
+  {"screens": ["AboutActivity"]}, {"screens": ["LoginActivity"]}],
+ [{"screens": ["MainActivity"]}, {"screens": ["NoteActivity", "DeleteDialog"]},
+  {"screens": ["HelpActivity"]}]
+]

@@ -1,53 +1,157 @@
-"""The `screen-graph` command: count the screens and paths in an app's source code.
+"""The `mobile-screen-graph` command (`screen-graph` for short): list an app's screens
+and the paths between them from its source code, and say how much of them a test reached.
 
-    screen-graph ~/code/app --platform android --framework native
-    screen-graph wikimedia/apps-android-wikipedia --json graph.json --dot graph.dot
+    mobile-screen-graph ~/code/app
+    mobile-screen-graph wikimedia/apps-android-wikipedia --json graph.json --mermaid graph.mmd
+    mobile-screen-graph cover ~/code/app --seen seen.json
 
 A source that is not a folder is a git address (`owner/name` on GitHub, or any URL git
 takes); it is cloned once into the cache folder and read from there.
 
-Exit codes: 0 when screens were found, 1 when none were, 2 when the source, an option or
-an output file is wrong (the message says which).
+Exit codes: 0 when screens were found, 1 when none were, 2 when the source, an option, an
+input file or an output file is wrong (the message says which).
 """
 
 import argparse
 import json
-import os
 import re
 import sys
-from collections import Counter
 from pathlib import Path
+from typing import Any
 
-from mobile_screen_graph import __version__
+from mobile_screen_graph import __version__, detect, show
 from mobile_screen_graph.analyzer import analyze
 from mobile_screen_graph.checkout import SHORT_RX, commit_of, ensure_checkout, mask
+from mobile_screen_graph.coverage import cover, walks_from
+from mobile_screen_graph.detect import guess_framework, guess_platform
 from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.kinds import App, Framework, Platform, ScopeRule
-from mobile_screen_graph.model import Certainty, Scope, SourceMap
+from mobile_screen_graph.model import Scope, SourceMap
+
+__all__ = ["guess_framework", "guess_platform", "main", "rules", "source_folder"]
 
 CACHE = Path("~/.cache/mobile-screen-graph")
-EPILOG = ("exit codes: 0 screens found, 1 no screens found, 2 a bad source, option or "
-          "output file. Clones are kept in the cache folder until you delete it.")
+EPILOG = ("exit codes: 0 screens found, 1 no screens found, 2 a bad source, option, input "
+          "or output file. Clones are kept in the cache folder until you delete it. "
+          "To measure coverage: %(prog)s cover --help")
+COVER = "cover"          # the first word that asks for coverage instead of the graph
+STDOUT = Path("-")       # an output "file" that means: print it
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    return _cover_main(argv[1:]) if argv[:1] == [COVER] else _graph_main(argv)
+
+
+# ---- the graph -----------------------------------------------------------------------
+def _graph_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="screen-graph",
-        description="Count a mobile app's screens and the paths between them from its source.",
+        prog=_prog(),
+        description="List a mobile app's screens and the paths between them from its "
+                    "source: the counts, then the screens and the paths.",
         epilog=EPILOG)
-    parser.add_argument("source", help="the app's source: a folder, or a git address "
-                        "(owner/name on GitHub, or a URL)")
+    _source_options(parser, "the app's source: a folder, or a git address (owner/name on "
+                    "GitHub, or a URL). A folder named 'cover' is written ./cover")
+    parser.add_argument("--json", type=Path, metavar="FILE",
+                        help="write the whole graph as JSON (- prints it instead of the lists)")
+    parser.add_argument("--dot", type=Path, metavar="FILE",
+                        help="write the graph for Graphviz (dot -Tsvg FILE > graph.svg; "
+                        "- prints it instead of the lists)")
+    parser.add_argument("--mermaid", type=Path, metavar="FILE",
+                        help="write the graph as a Mermaid flowchart, to paste into GitHub "
+                        "or a document (- prints it instead of the lists)")
+    parser.add_argument("--all", action="store_true",
+                        help="list every screen and path, and draw every one in the Mermaid "
+                        f"picture (default: the first {show.ROWS} of each list, "
+                        f"{show.MERMAID_SCREENS} screens in the picture)")
+    args = parser.parse_args(argv)
+    prog = parser.prog
+    outputs = {"--json": args.json, "--dot": args.dot, "--mermaid": args.mermaid}
+    try:
+        printed = _check_outputs(outputs)
+        graphs, looked_for = _graphs(args, prog)
+        if len(graphs) > 1 and printed:
+            raise SetupError(f"found both an Android and an iOS app: give --platform to "
+                             f"print one with {printed} -")
+    except SetupError as err:
+        print(f"{prog}: {err}", file=sys.stderr)
+        return 2
+    text = "\n\n".join(
+        (f"== {Platform(g.platform).label} ==\n" if len(graphs) > 1 else "")
+        + show.summary_text(g)
+        + ("\n" + show.listing_text(g, None if args.all else show.ROWS) if g.screens else "")
+        for g in graphs)
+    print(text, file=sys.stderr if printed else sys.stdout)
+    try:
+        for graph in graphs:
+            _write(graph, args, platform_in_name=len(graphs) > 1, prog=prog)
+    except OSError as err:
+        print(f"{prog}: cannot write the graph: {err}", file=sys.stderr)
+        return 2
+    if not any(g.screens for g in graphs):
+        print(f"{prog}: no screens found in {args.source}. Looked for {looked_for}. Check "
+              "--platform, --framework and --subdir.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _prog() -> str:
+    """The command as it was typed, for the help and the messages: `mobile-screen-graph`,
+    `screen-graph`, or `python -m mobile_screen_graph`."""
+    name = argparse.ArgumentParser().prog
+    return "python -m mobile_screen_graph" if name == "__main__.py" else name
+
+
+def _check_outputs(outputs: dict[str, Path | None]) -> str:
+    """Find a bad output path before the work. Gives the option whose output is printed
+    (`-`), or ""; only one can be."""
+    printed = [option for option, out in outputs.items() if out == STDOUT]
+    if len(printed) > 1:
+        raise SetupError(f"only one of {' and '.join(printed)} can be printed (-); give "
+                         "the other a file")
+    for out in outputs.values():
+        if out is not None and out != STDOUT and not out.expanduser().parent.is_dir():
+            raise SetupError(f"cannot write {out}: no folder {out.parent}")
+    return printed[0] if printed else ""
+
+
+def _write(graph: SourceMap, args: argparse.Namespace, platform_in_name: bool,
+           prog: str) -> None:
+    """Write (or print) the outputs asked for. With two graphs, each file has its
+    platform in its name: graph.json becomes graph.android.json and graph.ios.json."""
+    def put(out: Path | None, text: str) -> None:
+        if out is None:
+            return
+        if out == STDOUT:
+            sys.stdout.write(text)
+            return
+        out = out.expanduser()
+        if platform_in_name:
+            out = out.with_name(f"{out.stem}.{graph.platform}{out.suffix}")
+            print(f"{prog}: wrote {out}", file=sys.stderr)
+        out.write_text(text, encoding="utf-8")
+
+    put(args.json, json.dumps(graph.to_dict(), indent=1) + "\n")
+    put(args.dot, show.to_dot(graph))
+    if args.mermaid is not None:
+        text, left = show.to_mermaid(graph, capped=not args.all)
+        put(args.mermaid, text)
+        if left:
+            print(f"{prog}: {left}", file=sys.stderr)
+
+
+# ---- reading the source --------------------------------------------------------------
+def _source_options(parser: argparse.ArgumentParser, source_help: str,
+                    optional: bool = False) -> None:
+    parser.add_argument("source", nargs="?" if optional else None, help=source_help)
     parser.add_argument("--platform", choices=[p.value for p in Platform], default=None,
-                        help="which app to read (default: android, or ios when the folder "
-                        "has no Android app but has an iOS one)")
+                        help="which app to read (default: the one the folder has screens "
+                        "for; both, each under its heading, when it has both)")
     parser.add_argument("--framework", default=None,
                         help="how the screens are built: " + ", ".join(f.value for f in Framework)
                         + " (default: flutter or react-native when the folder says so, "
                         "else native)")
     parser.add_argument("--subdir", default="", help="where the app sits inside the folder")
-    parser.add_argument("--json", type=Path, metavar="FILE", help="write the whole graph as JSON")
-    parser.add_argument("--dot", type=Path, metavar="FILE",
-                        help="write the graph for Graphviz (dot -Tsvg FILE > graph.svg)")
     parser.add_argument("--cache", type=Path, default=CACHE, metavar="FOLDER",
                         help=f"where git addresses are cloned (default {CACHE})")
     parser.add_argument("--update", action="store_true",
@@ -59,42 +163,39 @@ def main(argv: list[str] | None = None) -> int:
                         "built-in rules. SCOPE is one of: " + ", ".join(s.value for s in Scope)
                         + ". Repeat it for more rules; the first match wins. Example: "
                         "--rule in:SuccessStories")
-    parser.add_argument("--version", action="version", version=f"screen-graph {__version__}")
-    args = parser.parse_args(argv)
-    try:
-        for out in (args.json, args.dot):       # find a bad output path before the work
-            if out is not None and not out.expanduser().parent.is_dir():
-                raise SetupError(f"cannot write {out}: no folder {out.parent}")
-        folder = source_folder(args.source, args.cache.expanduser(), args.update)
-        code = folder / args.subdir if args.subdir else folder
-        framework = args.framework
-        if framework is None:
-            framework, why = guess_framework(code)
-            if why:
-                print(f"screen-graph: reading it as {framework} ({why}); give --framework "
-                      "to read it another way", file=sys.stderr)
-        app = App(folder.resolve().name, Framework.parse(framework, "--framework", "app"),
-                  source_subdir=args.subdir, scope_rule=rules(args.rule))
-        platform = Platform(args.platform) if args.platform else guess_platform(code, folder)
-        graph = analyze(app, platform, folder, commit_of(folder))
-    except SetupError as err:
-        print(f"screen-graph: {err}", file=sys.stderr)
-        return 2
-    print(summary_text(graph))
-    try:
-        if args.json:
-            args.json.expanduser().write_text(json.dumps(graph.to_dict(), indent=1) + "\n",
-                                              encoding="utf-8")
-        if args.dot:
-            args.dot.expanduser().write_text(to_dot(graph), encoding="utf-8")
-    except OSError as err:
-        print(f"screen-graph: cannot write the graph: {err}", file=sys.stderr)
-        return 2
-    if not graph.screens:
-        print(f"screen-graph: no {platform.value} screens found in {folder}. Check "
-              "--platform, --framework and --subdir.", file=sys.stderr)
-        return 1
-    return 0
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+
+
+def _graphs(args: argparse.Namespace, prog: str) -> tuple[list[SourceMap], str]:
+    """The source read into one graph for each platform it has screens for (the one
+    platform asked for, when one is), and what was looked for, in words. With no screens
+    at all, the first platform's empty graph, so the counts and the files still say what
+    was read."""
+    folder = source_folder(args.source, args.cache.expanduser(), args.update)
+    code = folder / args.subdir if args.subdir else folder
+    framework = args.framework
+    guessed_native = ""
+    if framework is None:
+        framework, why = guess_framework(code)
+        if why:
+            print(f"{prog}: reading it as {framework} ({why}); give --framework "
+                  "to read it another way", file=sys.stderr)
+        else:
+            guessed_native = (", as native code: no pubspec.yaml that uses Flutter and no "
+                              "package.json that needs react-native or expo is at the top "
+                              "of the app's folder")
+    parsed = Framework.parse(framework, "--framework", "app")
+    app = App(folder.resolve().name, parsed, source_subdir=args.subdir,
+              scope_rule=rules(args.rule))
+    wanted = ([Platform(args.platform)] if args.platform
+              else detect.platforms(parsed, code, folder))
+    commit = commit_of(folder)
+    graphs = [analyze(app, platform, folder, commit) for platform in wanted]
+    found = [g for g in graphs if g.screens]
+    if not args.platform and found and found[0].platform != Platform.ANDROID.value:
+        print(f"{prog}: reading the {Platform(found[0].platform).label} app (no Android "
+              "screens here)", file=sys.stderr)
+    return found or graphs[:1], detect.looked_for(parsed, wanted) + guessed_native
 
 
 def rules(given: list[str]) -> tuple[ScopeRule, ...]:
@@ -107,77 +208,6 @@ def rules(given: list[str]) -> tuple[ScopeRule, ...]:
             raise SetupError(f"--rule {rule!r}: write it as SCOPE:PATTERN, e.g. in:SuccessStories")
         out.append(ScopeRule(pattern, scope.strip(), "given with --rule"))
     return tuple(out)
-
-
-_NOT_APP = {".git", "node_modules", "build", "Pods", ".gradle", "DerivedData", ".build",
-            "Carthage", ".dart_tool", ".venv"}
-
-
-def guess_framework(folder: Path) -> tuple[str, str]:
-    """(framework, why) from the files at the top of the app's folder: Flutter when its
-    pubspec.yaml uses Flutter, React Native when its package.json needs react-native or
-    expo, else native (with no why: that is the default)."""
-    pubspec = folder / "pubspec.yaml"
-    if pubspec.is_file() and re.search(r"(?m)^\s+(?:sdk:\s*)?flutter\b",
-                                       _text(pubspec)):
-        return Framework.FLUTTER.value, "its pubspec.yaml uses Flutter"
-    package = folder / "package.json"
-    if package.is_file():
-        try:
-            data = json.loads(_text(package))
-        except ValueError:
-            data = {}
-        needs = {**(data.get("dependencies") or {}), **(data.get("devDependencies") or {})} \
-            if isinstance(data, dict) else {}
-        for name in ("react-native", "expo"):
-            if name in needs:
-                return Framework.REACT_NATIVE.value, f"its package.json needs {name}"
-    return Framework.NATIVE.value, ""
-
-
-def _text(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
-
-
-def guess_platform(folder: Path, top: Path | None = None) -> Platform:
-    """Android, unless the folder holds no Android app (no AndroidManifest.xml) but does
-    hold an iOS one (an Xcode project or Swift package). With --subdir, the Xcode project
-    usually sits above the app's folder (`top`), so the folders up to `top` count too."""
-    if top is not None and folder != top and not _has_android(folder):
-        above = folder
-        while above.resolve().is_relative_to(top.resolve()):
-            if _ios_marks(above):
-                return Platform.IOS
-            if above.resolve() == top.resolve():
-                break
-            above = above.parent
-    ios = False
-    for here, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d not in _NOT_APP and not d.endswith(".xcodeproj")]
-        if "AndroidManifest.xml" in files:
-            return Platform.ANDROID
-        ios = ios or _ios_marks(Path(here))
-    return Platform.IOS if ios else Platform.ANDROID
-
-
-def _ios_marks(folder: Path) -> bool:
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return False
-    return "Package.swift" in names or any(
-        d.endswith((".xcodeproj", ".xcworkspace")) for d in names)
-
-
-def _has_android(folder: Path) -> bool:
-    for _, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d not in _NOT_APP]
-        if "AndroidManifest.xml" in files:
-            return True
-    return False
 
 
 def source_folder(source: str, cache: Path, update: bool = False) -> Path:
@@ -196,51 +226,82 @@ def source_folder(source: str, cache: Path, update: bool = False) -> Path:
     return ensure_checkout(source, cache / name, update=update)
 
 
-def summary_text(graph: SourceMap) -> str:
-    s = graph.summary()
-    lines = [f"{s['screens']} screens ({s['screens_in_scope']} in scope), "
-             f"{s['paths']} paths ({s['paths_in_scope']} in scope)",
-             f"start: {graph.start or 'not found'}"]
-    if graph.commit:
-        lines.append(f"read at commit {graph.commit}")
-    out = {k.removeprefix("screens_").replace("_", " "): v for k, v in s.items()
-           if k.startswith("screens_") and k != "screens_in_scope" and v}
-    if out:
-        lines.append("out of scope: " + ", ".join(f"{n} {k}" for k, n in out.items()))
-    sure = graph.certainty_counts()
-    lines.append(f"how sure: {sure['call']} paths are navigation calls, "
-                 f"{sure['reference']} only name the screen")
-    for label, values in (("opened by", [p.trigger for p in graph.paths]),
-                          ("opens as", [p.how for p in graph.paths])):
-        counts = Counter(v for v in values if v)
-        if counts:
-            lines.append(f"{label}: " + ", ".join(f"{n} {k}" for k, n in counts.most_common()))
-    lines += [f"note: {note}" for note in graph.notes]
-    return "\n".join(lines)
+# ---- coverage ------------------------------------------------------------------------
+def _cover_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog=f"{_prog()} {COVER}",
+        description="Say how much of an app's screen graph a test reached: the share of "
+                    "its in-scope screens and paths, and which were missed. The graph is "
+                    "read from the source, or from a graph saved earlier with --json.",
+        epilog="SEEN.json is a list of walks; a walk is a list of steps; a step is "
+               '{"screens": ["Main", "Home"], "reopened": false}: the screens showing at '
+               "that step, outermost first, and whether the app had just been reopened "
+               "(then no path is counted from the screen before). Exit codes: 0 measured, "
+               "1 the graph has no screens, 2 a bad source, option or file.")
+    _source_options(parser, "the app's source: a folder or a git address (not needed "
+                    "with --graph)", optional=True)
+    parser.add_argument("--seen", type=Path, required=True, metavar="SEEN.json",
+                        help="what was showing at each step of each walk")
+    parser.add_argument("--graph", type=Path, metavar="GRAPH.json",
+                        help="a graph saved earlier with --json, instead of reading the source")
+    parser.add_argument("--json", type=Path, metavar="FILE",
+                        help="write the coverage as JSON (- prints it instead of the text)")
+    parser.add_argument("--all", action="store_true",
+                        help=f"name every screen and path (default: the first {show.ROWS} "
+                        "of each list)")
+    args = parser.parse_args(argv)
+    prog = parser.prog
+    try:
+        _check_outputs({"--json": args.json})
+        walks = walks_from(_json_file(args.seen), str(args.seen))
+        graph = _cover_graph(args, prog)
+    except SetupError as err:
+        print(f"{prog}: {err}", file=sys.stderr)
+        return 2
+    result = cover(graph, walks)
+    text = show.coverage_text(result, None if args.all else show.ROWS)
+    print(text, file=sys.stderr if args.json == STDOUT else sys.stdout)
+    if args.json is not None:
+        saved = json.dumps(result.to_dict(), indent=1) + "\n"
+        try:
+            if args.json == STDOUT:
+                sys.stdout.write(saved)
+            else:
+                args.json.expanduser().write_text(saved, encoding="utf-8")
+        except OSError as err:
+            print(f"{prog}: cannot write the coverage: {err}", file=sys.stderr)
+            return 2
+    if not graph.screens:
+        print(f"{prog}: the graph has no screens, so nothing can be covered",
+              file=sys.stderr)
+        return 1
+    return 0
 
 
-def to_dot(graph: SourceMap) -> str:
-    """The graph in Graphviz's language: screens in scope solid, the rest dashed and grey;
-    a path that only names its screen dotted, and each path labelled with how it opens."""
-    def q(name: str) -> str:
-        return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def _cover_graph(args: argparse.Namespace, prog: str) -> SourceMap:
+    """The graph to measure against: the saved one, or the source read now."""
+    if (args.graph is None) == (args.source is None):
+        raise SetupError("give the app's source or --graph GRAPH.json (one of the two)")
+    if args.graph is not None:
+        try:
+            return SourceMap.from_dict(_json_file(args.graph))
+        except (KeyError, TypeError, ValueError, AttributeError) as err:
+            raise SetupError(f"{args.graph} is not a graph written by --json "
+                             f"({type(err).__name__}: {err})") from None
+    graphs, _ = _graphs(args, prog)
+    if len(graphs) > 1:
+        raise SetupError("found both an Android and an iOS app: give --platform to say "
+                         "which one the walks are of")
+    return graphs[0]
 
-    lines = [f"digraph {q(graph.app)} {{", "  rankdir=LR;", "  node [shape=box];"]
-    starts = set(graph.start.split(",")) if graph.start else set()
-    for s in graph.screens:
-        style = [] if s.scope is Scope.IN else ["style=dashed", "color=grey", "fontcolor=grey"]
-        if s.name in starts:
-            style.append("penwidth=2")
-        lines.append(f"  {q(s.name)}" + (f" [{', '.join(style)}];" if style else ";"))
-    for p in graph.paths:
-        style = [] if p.scope is Scope.IN else ["style=dashed", "color=grey"]
-        if p.scope is Scope.IN and p.certainty is Certainty.REFERENCE:
-            style.append("style=dotted")
-        if p.how:
-            style.append(f"label={q(p.how)}")
-        lines.append(f"  {q(p.src)} -> {q(p.dst)}" + (f" [{', '.join(style)}];" if style else ";"))
-    lines.append("}")
-    return "\n".join(lines) + "\n"
+
+def _json_file(path: Path) -> Any:
+    try:
+        return json.loads(path.expanduser().read_text(encoding="utf-8"))
+    except OSError as err:
+        raise SetupError(f"cannot read {path}: {err.strerror or err}") from None
+    except ValueError as err:
+        raise SetupError(f"{path} is not JSON: {err}") from None
 
 
 if __name__ == "__main__":

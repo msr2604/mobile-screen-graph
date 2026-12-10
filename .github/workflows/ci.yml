@@ -37,4 +37,6 @@ jobs:
           # the tests above ran on the source tree: see that the built package runs too
           python -m venv /tmp/built
           /tmp/built/bin/pip install --quiet dist/*.whl
-          cd /tmp && /tmp/built/bin/screen-graph --version
+          cd /tmp && /tmp/built/bin/mobile-screen-graph --version
+          /tmp/built/bin/screen-graph --version        # the short name
+          /tmp/built/bin/mobile-screen-graph cover --help > /dev/null

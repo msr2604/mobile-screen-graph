@@ -33,7 +33,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from mobile_screen_graph.code import lines_of, strip_comments
+from mobile_screen_graph.code import lines_of, read_code
 from mobile_screen_graph.errors import SetupError
 from mobile_screen_graph.model import Scope, SourceMap, SourcePath, SourceScreen
 
@@ -172,7 +172,7 @@ def sign_in_gate(root: Path, site: str, cache: dict[str, list[str]] | None = Non
     cache = cache if cache is not None else {}
     if rel not in cache:
         try:
-            code = strip_comments((root / rel).read_text(encoding="utf-8", errors="ignore"))
+            code = read_code(root / rel)
             cache[rel] = [_STRING.sub('""', line) for line in lines_of(code)]
         except OSError:
             cache[rel] = []

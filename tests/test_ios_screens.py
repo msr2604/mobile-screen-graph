@@ -1,4 +1,4 @@
-"""iOS reading mistakes from a third review, each kept from coming back: a home screen
+"""Which iOS views are screens, each case kept from going wrong again: a home screen
 taken for a wrapper, `NavigationLink("Title") { View() }`, private views of the same name,
 previews, a route switch that only draws icons, modifier arguments taken for routes, test
 and watch filters that matched parts of words, and UIKit extensions in their own file. Last,

@@ -58,7 +58,18 @@ class SourcePath:
     trigger: str = ""          # tap, menu, automatic, link; "" when not seen
 
 
-SCHEMA = 2      # 2: paths carry certainty, how and trigger; root is relative
+@dataclass(slots=True)
+class LeftOut:
+    """A file or folder of the source that was not read, though its name says it could be
+    the app's: the count may be short by what is in it."""
+
+    file: str                  # its place from the app's folder; a folder ends in "/"
+    why: str                   # "a link", "over 2 MB", "tests", "outside the folder"...
+
+
+SCHEMA = 2      # 2: paths carry certainty, how and trigger; root is relative. Fields added
+#                 since (`left_out`) do not change it: a reader that does not know them
+#                 skips them
 
 
 @dataclass(slots=True)
@@ -71,6 +82,7 @@ class SourceMap:
     screens: list[SourceScreen]
     paths: list[SourcePath]
     notes: list[str] = field(default_factory=list)
+    left_out: list[LeftOut] = field(default_factory=list)   # what was not read, and why
 
     def in_scope_paths(self) -> list[SourcePath]:
         return [p for p in self.paths if p.scope is Scope.IN]
@@ -114,7 +126,8 @@ class SourceMap:
             paths=[SourcePath(**{**_known(SourcePath, p), "scope": Scope(p["scope"]),
                                  "certainty": Certainty(p.get("certainty", "reference"))})
                    for p in raw["paths"]],
-            notes=list(raw.get("notes", ())))
+            notes=list(raw.get("notes", ())),
+            left_out=[LeftOut(**_known(LeftOut, x)) for x in raw.get("left_out", ())])
 
 
 def _known(kind: type, raw: dict[str, Any]) -> dict[str, Any]:

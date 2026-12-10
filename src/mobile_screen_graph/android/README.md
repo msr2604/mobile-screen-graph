@@ -31,8 +31,15 @@ nothing ("Route" is a bus route in a transit app).
   route given to `NavHost` or a back stack.
 - The start is the top graph's `startDestination`, else the first route on the app's back
   stack (`rememberNavBackStack(Route.Home)`). A nested graph's own start
-  (`navigation(startDestination = ...)`) counts when the top graph starts at that graph,
-  or when no top graph is found.
+  (`navigation(startDestination = ...)`, or `navigation("login", "auth")` with no names)
+  counts when the top graph starts at that graph (one level down), or when no top graph
+  is found. A start given as a plain name is read from the `val` or the parameter default
+  of that name in the same file. A graph inside a `@Preview` function is never the start,
+  and neither is a graph hosted by another graph's screen (written inside a destination's
+  block, or inside a function that a destination's block calls).
+- The start is not guessed: when two top graphs start at different screens, or a start is
+  written as something this reader does not follow (`if (signedIn) "home" else "login"`,
+  a function call), the start is left empty and a note says how the starts are written.
 
 A route handed on outside every destination's code (a view model reached through an
 interface, a deep link) is not a path; the source map's notes count those places.

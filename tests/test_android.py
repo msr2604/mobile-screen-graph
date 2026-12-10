@@ -1,6 +1,6 @@
-"""Android reading bugs a reviewer found: string routes in Compose, a slow @Preview pattern,
-manifest comments, `when` branches on two lines, route names that are not routes, and class
-headers with nested generics."""
+"""Android reading, each case kept from going wrong again: string routes in Compose, a
+slow @Preview pattern, manifest comments, `when` branches on two lines, route names that
+are not routes, and class headers with nested generics."""
 
 import os
 import time

@@ -1,5 +1,79 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+The command now shows the graph and measures coverage by itself, and finds the platform
+without being told. The counts of the Wikipedia Android and iOS apps are unchanged.
+
+The command
+
+- After the counts it lists the screens (name, kind, file and line, scope) and the paths
+  (from, to, how sure), those in scope first. Long lists are cut at 25 rows; `--all`
+  shows everything.
+- The platform is found from the folder. Without `--platform`, native code is read for
+  Android and for iOS: the one with screens is shown, and both, each under its heading,
+  when both have some. A folder of Swift files with no Xcode project is now read as iOS.
+  When nothing is found, the message says what was looked for.
+- `--mermaid FILE` writes the graph as a Mermaid flowchart, to paste into GitHub or a
+  document. Large graphs are cut to 80 screens and 200 paths, and it says so.
+- `--json -`, `--dot -` and `--mermaid -` print to the screen instead of a file; the
+  counts and lists then go to the error stream. (`--dot -` used to write a file named `-`.)
+- With both an Android and an iOS app in one folder, output files get the platform in
+  their name (`graph.android.json`, `graph.ios.json`).
+- New: `mobile-screen-graph cover SOURCE --seen SEEN.json` says how much of the graph a
+  test reached: the share of in-scope screens and paths, and the lists of what was
+  reached, missed, covered, reached but out of scope, and reached but not in the graph.
+  `--graph GRAPH.json` measures against a graph saved earlier. `SEEN.json` is a list of
+  walks, each a list of steps `{"screens": [...], "reopened": false}`. A folder that is
+  itself named `cover` is written `./cover`.
+- From Python: `cover(graph, walks)` gives the same numbers; `guess_framework` and
+  `guess_platform` are importable from the package.
+- `--help`, `--version` and every message name the command as it was typed
+  (`mobile-screen-graph`, `screen-graph` or `python -m mobile_screen_graph`).
+
+Files read
+
+- Two reads still left the source folder and are closed: a top folder that is a link and
+  is named like another target (`AcmeWatch -> /elsewhere`) was walked, and the `.m` file
+  beside an Objective-C `.h` was read through a link and over the size limit.
+- Telling Flutter and React Native from `pubspec.yaml` and `package.json` now reads the
+  two files like any other: not through a link, not over the size limit.
+- String tables (`.xcstrings`, `.strings`, `.arb`) may be up to 20 MB; code and other
+  files stay at 2 MB. A 2.2 MB `.xcstrings` file used to leave every screen without words.
+- Whatever is not read for being a link, too large or outside the folder is now said: in
+  a note, and in the JSON as `left_out` (the place from the app's folder, and why).
+  Before, nothing said so.
+- A UTF-8 byte order mark no longer hides the first declaration of a file, and `.strings`
+  files saved as UTF-16 give their words.
+
+Which folders are the app's
+
+- A folder is tests only when its whole name says so (`Tests`, `UITests`, `androidTest`,
+  `commonTest`, `SnapshotTests`), or when it is an Xcode test target: named after the
+  folder beside it (`AcmeTests` next to `Acme`), or any `...Tests` folder beside an Xcode
+  project or a Swift package. Feature folders such as `LabTests/`, `speedTest/` and
+  `abTest/` were dropped as tests and are read now. A Gradle source set of tests is still
+  left out under any name (`src/robolectricTest/java`). The folders left out as tests are
+  named in a note and in `left_out`.
+- Swift Package Manager downloads (`.build/`, `SourcePackages/`) are no longer read as
+  the app's own screens.
+
+Android
+
+- A `<![CDATA[...]]>` section in a string is read as its text; it gave an empty string,
+  or left `]]>` in the words.
+- The last three patterns that took time growing with the square of a file's size
+  (comments, `<activity` tags, tags inside a string) are read in one pass.
+- Compose start screen: a graph inside a `@Preview` function, or inside a screen of
+  another graph, is never the start; a start
+  given as a `val` or a parameter default in the same file is read; `route = X::class`
+  and `navigation("login", "auth")` with no argument names are followed. When two top
+  graphs start at different screens, or a start is written as something that cannot be
+  followed (`if (signedIn) ...`), the start is left empty and a note says how the starts
+  are written. Before, the graph in the file read first won.
+
+The JSON output keeps schema 2: `left_out` is a new field, and no field changed.
+
 ## 0.3.1 (2026-12-09)
 
 Fixes from a second review. The Wikipedia counts are unchanged.
@@ -71,7 +145,8 @@ Fixes from a third review. The Wikipedia counts are still unchanged.
 
 Files read, the start screen and slow patterns.
 
-- Files read: every toolkit reader now lists and reads files the same guarded way. A
+- Files read: every toolkit reader now lists and reads files the same guarded way (two
+  reads were missed and are closed in 0.4.0). A
   link is not followed, a file over 2 MB is not read, and a path that leaves the folder
   given is not read. Before, Android manifests and `res/values` files, iOS `.strings`
   and `.xcstrings` tables, and the React Native `tsconfig.json`, `jsconfig.json`, Babel
@@ -88,7 +163,8 @@ Files read, the start screen and slow patterns.
   start, that start is the app's (it was "not found" before).
 - Slow patterns: an Android values file or manifest full of tags that never close, and a
   Swift file full of headers that never close, were read again from every tag or line,
-  so the time grew with the square of the file's size. Now it grows with the size. In
+  so the time grew with the square of the file's size. Now it grows with the size (three
+  more patterns in Android XML followed in 0.4.0). In
   Swift, an attribute's arguments and a generic list may be up to 400 characters and a
   base list up to 2,000. In Android XML, an opening tag with a `<` inside it is not read.
 

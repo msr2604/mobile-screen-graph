@@ -2,6 +2,7 @@
 names read. Shared by every language parser (mobile_screen_graph.lang) and every toolkit reader.
 """
 
+import codecs
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -186,9 +187,19 @@ def lines_of(text: str) -> list[str]:
     return text.split("\n")
 
 
+def read_text(path: Path) -> str:
+    """A file's text; every reader reads through here. A byte order mark at the start is
+    not part of the text: UTF-8's is dropped (or the file's first word is not seen as a
+    word), and a file marked as UTF-16 (Xcode wrote `.strings` files so) is read as that."""
+    raw = path.read_bytes()
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16", errors="ignore")
+    return raw.decode("utf-8-sig", errors="ignore")
+
+
 def read_code(path: Path) -> str:
     """A file's text with its comments blanked."""
-    return strip_comments(path.read_text(encoding="utf-8", errors="ignore"))
+    return strip_comments(read_text(path))
 
 
 def line_of(text: str, pos: int) -> int:

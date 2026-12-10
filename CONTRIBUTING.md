@@ -19,8 +19,9 @@ Lowest layer first. A part uses only the layers below it:
 | Base | `errors`, `kinds`, `model`, `code`, `words`, `lang/` | the shared types and text helpers |
 | Shared reading | `scan`, `scope`, `reader`, `triggers` | finding code that uses a screen; scope rules; the reader interface; how sure each path is and what sets it off |
 | Toolkits | `android/`, `ios/`, `flutter/`, `react_native/` | one reader each; none uses another |
-| Wiring | `registry`, `analyzer` | which readers read an app; one app start to end |
-| Edges | `checkout`, `cli`, `__init__` | getting the code with git; the command; the public API |
+| Wiring | `registry`, `analyzer`, `detect` | which readers read an app; one app start to end; what a folder holds when the caller does not say |
+| Using a graph | `coverage`, `show` | what a test reached; the graph as text, Graphviz and Mermaid. Both work on the model alone and read no file |
+| Edges | `checkout`, `cli`, `__init__` | getting the code with git; the command (it reads no source file itself); the public API |
 
 These rules are tests, not only words: `tests/test_architecture.py` reads every import and
 fails when a part uses something its layer does not allow. If a change trips it, move the

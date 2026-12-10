@@ -21,8 +21,9 @@ FRAGMENT_ROOTS = {"Fragment", "DialogFragment", "BottomSheetDialogFragment",
                   "AppCompatDialogFragment", "PreferenceFragmentCompat", "ListFragment",
                   "PreferenceFragment"}
 # The tag name is checked up to its end: `\b` alone would take `<activity-alias` for
-# `<activity`, since `-` ends a word.
-_ACTIVITY_TAG = re.compile(r"<activity(?=[\s/>])[^>]*?android:name\s*=\s*\"([^\"]+)\"", re.S)
+# `<activity`, since `-` ends a word. No tag has a `<` inside it: a tag with no name stops
+# at the next one, so a file of them is read once.
+_ACTIVITY_TAG = re.compile(r"<activity(?=[\s/>])[^<>]*?android:name\s*=\s*\"([^\"]+)\"", re.S)
 # The opening tag of one <activity> or <activity-alias>, with its attributes: a `>` in
 # quotes does not end it. `elements` gives its body ("" after "/>"), so an activity
 # written on one line does not swallow the next.

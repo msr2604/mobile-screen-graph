@@ -34,10 +34,22 @@ _DESTINATION = re.compile(r"\b(composable|dialog|bottomSheet)(?:<\s*([\w.]+)\s*>
 # the start destination, or the first route on a back stack the app keeps itself
 _START = re.compile(r"startDestination\s*=\s*(\"[^\"\n]*\"|[\w.]+)|\b(?:rememberNavBackStack|"
                     r"mutableStateListOf(?:<[\w.]+>)?)\s*\(\s*([\w.]+)")
-# a nested graph: navigation(startDestination = "login", route = "auth") { }, or
-# navigation<AuthGraph>(startDestination = Login) { }
+# a nested graph: navigation(startDestination = "login", route = "auth") { },
+# navigation<AuthGraph>(startDestination = Login) { }, or with no names: the start first,
+# then the route, navigation("login", "auth") { }
 _NESTED = re.compile(r"\bnavigation\s*(?:<\s*([\w.]+)\s*>)?\s*\(")
 _ROUTE_ARG = re.compile(r"\s*route\s*=\s*")
+_NAMED_ARG = re.compile(r"\s*\w+\s*=(?!=)")
+_PLAIN_ARG = re.compile(r"\s*(\"[^\"\n]*\"|[\w.]+)(?:::class)?\s*")
+# `@Preview`, more annotations (on its line or the lines after, blank lines between), then
+# `fun Name`. Every piece starts where the one before must end (whitespace, then `@`), so
+# there is one way to read the text and a long run of annotations takes linear time; two
+# `\s*` side by side around a line break would make it exponential.
+_ANNOTATION = r"@[\w.]+(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?"
+PREVIEW = re.compile(r"@Preview\b(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?"
+                     rf"(?:\s+{_ANNOTATION})*"
+                     r"\s+(?:(?:private|internal|public)\s+)?fun\s+(\w+)")
+_FUN_HEAD = re.compile(r"\s*(?::\s*[^={\n]*?)?\s*([={])")
 # `fun name(`, `fun Receiver.name(`, `fun <T> Receiver<T>.name(`
 _FUN = re.compile(r"\bfun\s+(?:<[^>\n]*>\s*)?(?:[\w.?]+(?:<[^>\n]*>)?\.)?(\w+)\s*\(")
 _DECLARED = re.compile(r"\bfun\s+(?:<[^>\n]*>\s*)?(?:[\w.?]+(?:<[^>\n]*>)?\.)?$")
@@ -236,20 +248,47 @@ def find_route_destinations(files: dict[str, ComposeFile], dests: dict[str, Sour
 def find_functions(rel: str, f: ComposeFile) -> None:
     """The functions declared in a file. One that declares destinations builds the graph and
     is not a helper: calling it opens nothing by itself."""
-    text = f.text
-    for m in _FUN.finditer(f.masked):
-        close = close_of(text, m.end() - 1, "(", ")")
-        head = re.match(r"\s*(?::\s*[^={\n]*?)?\s*([={])", f.masked[close + 1:])
-        if head is None or m.group(1) in _NAVIGATES:
-            continue                         # no body: abstract or in an interface
-        opened = close + 1 + head.start(1)
-        end = (close_of(text, opened, "{", "}") if head.group(1) == "{"
-               else _expression_end(f.masked, opened + 1))
-        if any(opened <= b[0] <= end for b in f.blocks):
+    for m, close, opened, end in _function_bodies(f):
+        if m.group(1) in _NAVIGATES or any(opened <= b[0] <= end for b in f.blocks):
             continue
-        params = [p.group(1) for part in split_top(text[m.end():close])
+        params = [p.group(1) for part in split_top(f.text[m.end():close])
                   if (p := _PARAM.match(part))]
         f.functions.append(Function(m.group(1), rel, (opened, end), params))
+
+
+def _function_bodies(f: ComposeFile) -> list[tuple[re.Match[str], int, int, int]]:
+    """Every function a file declares with a body: its `fun name(` match, where its
+    parameters close, and where its body starts and ends. One with no body (abstract, or
+    in an interface) is left out."""
+    found = []
+    for m in _FUN.finditer(f.masked):
+        close = close_of(f.text, m.end() - 1, "(", ")")
+        head = _FUN_HEAD.match(f.masked, close + 1)
+        if head is None:
+            continue
+        opened = head.start(1)
+        end = (close_of(f.text, opened, "{", "}") if head.group(1) == "{"
+               else _expression_end(f.masked, opened + 1))
+        found.append((m, close, opened, end))
+    return found
+
+
+def _called_in_blocks(files: dict[str, ComposeFile]) -> set[str]:
+    """The names of the functions that destinations' own blocks call."""
+    return {m.group(1) or m.group(2) for f in files.values() for start, end, _ in f.blocks
+            for m in _CALL.finditer(f.masked, start, end)}
+
+
+def _is_hosted(f: ComposeFile, at: int, called: set[str]) -> bool:
+    """Is the graph at `at` hosted by a destination of another graph, and so not the
+    app's top graph? It is when it sits inside a destination's own block, or inside a
+    function that some destination's block calls by name (`composable("more") {
+    MorePage() }`, and `MorePage` holds a NavHost of its own)."""
+    if any(start <= at <= end for start, end, _ in f.blocks):
+        return True
+    inside = [(end - opened, m.group(1)) for m, _, opened, end in _function_bodies(f)
+              if opened <= at <= end]
+    return bool(inside) and min(inside)[1] in called
 
 
 class Names:
@@ -429,30 +468,77 @@ def _start_key(route: str, dests: dict[str, SourceScreen],
     return "" if route.startswith("\"") else key(_named(route))
 
 
-def _nested_graphs(f: ComposeFile) -> list[tuple[int, int, str]]:
-    """The nested graphs a file declares: where each one's arguments start and end, and
-    its route as written (its route type, or its `route =` argument; "" with neither)."""
-    found: list[tuple[int, int, str]] = []
+def _nested_graphs(f: ComposeFile) -> list[tuple[int, int, str, str]]:
+    """The nested graphs a file declares: where each one's arguments start and end, its
+    route as written (its route type, its `route =` argument, or its second argument when
+    none is named; "" with none), and its start when that is written with no name (the
+    first argument; "" otherwise)."""
+    found: list[tuple[int, int, str, str]] = []
     for m in _NESTED.finditer(f.masked):
         close = close_of(f.text, m.end() - 1, "(", ")")
-        named = [a for a in split_top(f.text[m.end():close]) if _ROUTE_ARG.match(a)]
-        route = m.group(1) or (_ROUTE_ARG.sub("", named[0], count=1).strip() if named else "")
-        found.append((m.end(), close, route))
+        args = split_top(f.text[m.end():close])
+        named = [a for a in args if _ROUTE_ARG.match(a)]
+        plain = []
+        for a in args:                             # the arguments before the first named one
+            value = None if _NAMED_ARG.match(a) else _PLAIN_ARG.fullmatch(a)
+            if value is None:
+                break
+            plain.append(value.group(1))
+        route = m.group(1) or (_ROUTE_ARG.sub("", named[0], count=1).strip() if named
+                               else plain[1] if len(plain) > 1 else "")
+        found.append((m.end(), close, route.removesuffix("::class"),
+                      plain[0] if plain else ""))
     return found
 
 
-def _graph_start(tops: list[str], nested: list[tuple[str, str]], back_stack: str,
-                 dests: dict[str, SourceScreen], strings: compose_routes.StringRoutes) -> str:
-    """The start destination's key. `tops` are the starts of the graphs that are not
-    nested, as written; `nested` each nested graph's (route, start). The top graph's start
-    is the app's, whichever file is read first. When it names a nested graph, the app
-    starts where that graph does. With no top graph, the first nested graph's start
-    counts, and with no graph at all the first route on the app's back stack."""
+def preview_spans(f: ComposeFile) -> list[tuple[int, int]]:
+    """Where each @Preview function is in a file, from its annotation to the end of its
+    body: code Android Studio shows, never the app."""
+    spans = []
+    for m in PREVIEW.finditer(f.text):
+        opened = f.masked.find("(", m.end())
+        close = close_of(f.text, opened, "(", ")") if opened >= 0 else -1
+        head = _FUN_HEAD.match(f.masked, close + 1) if close >= 0 else None
+        if head is None:
+            continue
+        end = (close_of(f.text, head.start(1), "{", "}") if head.group(1) == "{"
+               else _expression_end(f.masked, head.end(1)))
+        spans.append((m.start(), end))
+    return spans
+
+
+def _declared(f: ComposeFile, name: str) -> list[str] | None:
+    """What a plain name given as a start stands for, as its file writes it: the value of
+    each `val` and each parameter default of that name. Empty when it is only a parameter
+    with no default (the value is the caller's, read where the caller gives it); None when
+    the file declares no such name."""
+    declares = re.compile(rf"(?:\b(?:val|var)\s+{name}\b\s*(?::\s*[\w.<>?*]+\s*)?"
+                          rf"|\b{name}\s*:\s*[\w.<>?*]+\s*)(=(?!=)\s*)?")
+    found = list(declares.finditer(f.masked))
+    if not found:
+        return None
+    values = []
+    for m in found:
+        if m.group(1):
+            value = re.compile(r"\"[^\"\n]*\"|[\w.]+").match(f.text, m.end())
+            values.append(value.group(0) if value else "?")
+    return values
+
+
+def _graph_start(tops: list[tuple[ComposeFile, str]], nested: list[tuple[str, str]],
+                 back_stack: str, dests: dict[str, SourceScreen],
+                 strings: compose_routes.StringRoutes) -> tuple[str, list[str]]:
+    """The start destination's key, and when it cannot be told, the starts as written.
+    `tops` are the starts of the graphs that are not nested, each with its file; `nested`
+    each nested graph's (route, start). A top graph's start is the app's, whichever file
+    is read first. When it names a nested graph, the app starts where that graph does;
+    when it is a plain name, where the `val` or parameter default of that name says
+    (`_declared`). Several top graphs must agree: when they start at different screens,
+    or one is written in a way that is not followed (`if (signedIn) ...`), the start is
+    not guessed. With no top graph, the first nested graph's start counts, and with no
+    graph at all the first route on the app's back stack."""
     if not tops:
-        return _start_key(nested[0][1] if nested else back_stack, dests, strings)
-    start = _start_key(tops[0], dests, strings)
-    if start in dests:
-        return start
+        return _start_key(nested[0][1] if nested else back_stack, dests, strings), []
     by_route = compose_routes.StringRoutes(strings.constants)
     by_name: dict[str, str] = {}
     for route, written in nested:
@@ -461,10 +547,35 @@ def _graph_start(tops: list[str], nested: list[tuple[str, str]], back_stack: str
             by_route.add(route, inner)             # a string, or a constant that holds one
             if not route.startswith("\""):
                 by_name.setdefault(key(_named(route)), inner)
-    found = sorted(by_route.match(tops[0]))
-    if found:
-        return found[0]
-    return "" if tops[0].startswith("\"") else by_name.get(key(_named(tops[0])), "")
+
+    def told(written: str) -> str:
+        start = _start_key(written, dests, strings)
+        if start in dests:
+            return start
+        found = sorted(by_route.match(written))
+        if found:
+            return found[0]
+        return "" if written.startswith("\"") else by_name.get(key(_named(written)), "")
+
+    starts: dict[str, str] = {}                    # as written -> the destination ("" unknown)
+    handed_in = []
+    for f, written in tops:
+        start = told(written)
+        values = None if start or not written.isidentifier() else _declared(f, written)
+        if values is None:
+            starts[written] = start
+        elif not values:
+            handed_in.append(written)
+        else:
+            starts.update({value: told(value) for value in values})
+    found = set(starts.values())
+    if len(found) == 1 and "" not in found:
+        return found.pop(), []
+    return "", sorted(starts) or sorted(set(handed_in))
+
+
+def _within(spans: list[tuple[int, int]], at: int) -> bool:
+    return any(begin <= at <= end for begin, end in spans)
 
 
 def compose(root: Path, notes: list[str] | None = None,
@@ -474,7 +585,7 @@ def compose(root: Path, notes: list[str] | None = None,
     files: dict[str, ComposeFile] = {}
     dests: dict[str, SourceScreen] = {}
     back_stack = ""
-    tops: list[str] = []
+    tops: list[tuple[ComposeFile, str]] = []
     nested: list[tuple[str, str]] = []
     twice: set[str] = set()
     for path in scan.source_files(root, (".kt",)):
@@ -493,19 +604,30 @@ def compose(root: Path, notes: list[str] | None = None,
     for f in files.values():
         for route, dest in f.routes:
             strings.add(route, dest)
+    called = _called_in_blocks(files)
     for f in files.values():
-        graphs = _nested_graphs(f)
+        previews = preview_spans(f)
+        graphs = [g for g in _nested_graphs(f) if not _within(previews, g[0])]
+        named = set()
         for first in _START.finditer(f.masked):
+            if _within(previews, first.start()):
+                continue                           # a preview's own graph is never run
             if first.group(1):
                 written = f.text[first.start(1):first.end(1)]
-                inside = [route for begin, end, route in graphs if begin <= first.start() < end]
+                inside = [g for g in graphs if g[0] <= first.start() < g[1]]
                 if inside:
-                    nested.append((inside[-1], written))
-                else:
-                    tops.append(written)
+                    nested.append((inside[-1][2], written))
+                    named.add(inside[-1][0])
+                elif not _is_hosted(f, first.start(), called):
+                    tops.append((f, written))      # else a graph inside another's screen
             elif first.group(2) and not back_stack and _resolve(first.group(2), dests):
                 back_stack = first.group(2)        # the first route on the app's back stack
-    start = _graph_start(tops, nested, back_stack, dests, strings)
+        nested += [(route, plain) for begin, _, route, plain in graphs
+                   if plain and begin not in named]
+    start, untold = _graph_start(tops, nested, back_stack, dests, strings)
+    if untold and notes is not None:
+        notes.append("Compose: the start screen could not be told and is left empty: the "
+                     f"graphs' starts are written as {', '.join(untold[:8])}")
     ordered = sorted(_edges(files, dests, start, routes, strings,
                             [] if notes is None else notes).values(),
                      key=lambda p: (p.src, p.dst))

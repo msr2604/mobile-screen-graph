@@ -35,7 +35,7 @@ def paths(root: Path, mine: list[SourceScreen], everyone: list[SourceScreen],
         owners.setdefault(rel, []).extend(written)
     for s in everyone:                  # declared in X.h, written nowhere we can see
         sibling = s.file[:-2] + ".m"
-        if (s.file.endswith(".h") and (root / sibling).is_file()
+        if (s.file.endswith(".h") and scan.readable(root / sibling, root)
                 and all(name != s.name for name, _ in owners.get(sibling, ()))):
             owners.setdefault(sibling, []).append((s.name, 1))
     refs = scan.find_references(root, owners, {s.name for s in everyone}, CODE_EXTS)

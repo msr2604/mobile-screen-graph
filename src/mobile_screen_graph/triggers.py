@@ -21,7 +21,7 @@ Patterns, not a compiler: a label that cannot be told is left empty, never guess
 import re
 from pathlib import Path
 
-from mobile_screen_graph.code import lines_of, strip_comments
+from mobile_screen_graph.code import lines_of, read_code
 from mobile_screen_graph.model import Certainty, SourcePath
 
 AFTER = 6           # lines after a site where the call that shows its screen may be
@@ -124,10 +124,10 @@ def _site(site: str, root: Path, files: dict[str, list[str]], dst: str = "",
         return None
     if name not in files:
         try:
-            text = (root / name).read_text(encoding="utf-8", errors="replace")
+            text = read_code(root / name)
         except OSError:
             text = ""
-        files[name] = lines_of(strip_comments(text))
+        files[name] = lines_of(text)
     lines = files[name]
     at = int(number) - 1
     if not 0 <= at < len(lines):

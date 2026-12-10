@@ -1,4 +1,4 @@
-"""React Native gaps a third review found: an `export *` loop, `{ screen: x }` outside a
+"""React Native navigators and what is not one: an `export *` loop, `{ screen: x }` outside a
 navigator, static navigator configs and navigators taken apart, Expo Router URLs written
 with their group, `push`/`replace` on things that are not navigation, and the start of an
 object navigator. Each is read from a small made-up app; then a hand-counted app is read

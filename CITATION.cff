@@ -7,7 +7,7 @@ authors:
     given-names: Mayuresh
     orcid: "https://orcid.org/0009-0009-4209-4029"
     website: "https://github.com/msr2604"
-version: 0.3.1
+version: 0.4.0
 date-released: 2026-12-09
 doi: 10.5281/zenodo.25038411
 identifiers:
@@ -21,8 +21,8 @@ license: Apache-2.0
 repository-code: "https://github.com/msr2604/mobile-screen-graph"
 abstract: >-
   mobile-screen-graph reads a mobile app's source code (Android Views and Jetpack Compose,
-  iOS UIKit and SwiftUI, Flutter, React Native) and gives back every screen, every path
-  between screens with the line of code that opens it, the start screen, and whether a
+  iOS UIKit and SwiftUI, Flutter, React Native) and gives back the screens it finds, the paths
+  between them with the line of code that opens each, the start screen, and whether a
   signed-out user can reach each one. It needs no device, no build and no model.
 keywords:
   - mobile apps
