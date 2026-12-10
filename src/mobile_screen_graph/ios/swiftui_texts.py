@@ -35,9 +35,7 @@ _LANGUAGE_DIRS = ("en.lproj", "Base.lproj")
 def table(root: Path) -> dict[str, str]:
     """The app's default-language strings: key -> text."""
     found: dict[str, str] = {}
-    for path in sorted(root.rglob("*.xcstrings")):
-        if scan.skipped(path.relative_to(root).as_posix()):
-            continue
+    for path in scan.source_files(root, (".xcstrings",)):
         try:
             raw = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
         except ValueError:
@@ -47,9 +45,8 @@ def table(root: Path) -> dict[str, str]:
             unit = (((entry or {}).get("localizations") or {}).get(source) or {}).get(
                 "stringUnit") or {}
             found.setdefault(k, unit.get("value") or k)
-    for path in sorted(root.rglob("*.strings")):
-        rel = path.relative_to(root).as_posix()
-        if path.parent.name not in _LANGUAGE_DIRS or scan.skipped(rel):
+    for path in scan.source_files(root, (".strings",)):
+        if path.parent.name not in _LANGUAGE_DIRS:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         for m in _STRINGS_LINE.finditer(text):

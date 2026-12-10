@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from mobile_screen_graph import scan
 from mobile_screen_graph.react_native.modules import EXTS, Code, Key
 
 ROUTE_DIRS = ("app", "src/app")
@@ -90,8 +91,8 @@ def uses_router(root: Path, code: Code) -> bool:
     if any((root / d / name).is_file() for d in ROUTE_DIRS for name in LAYOUT_NAMES):
         return True
     try:
-        package = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        package = json.loads(scan.read_inside(root / "package.json", root))
+    except ValueError:
         package = {}
     if isinstance(package, dict) and any(
             isinstance(package.get(k), dict) and "expo-router" in package[k]

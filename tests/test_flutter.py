@@ -2,12 +2,14 @@
 made-up app's Dart code."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
 from mobile_screen_graph import App, Framework, Platform, Scope, analyze
 from mobile_screen_graph.code import strip_comments
+from mobile_screen_graph.flutter import texts
 from mobile_screen_graph.lang import dart
 
 ROUTER = """
@@ -378,3 +380,22 @@ class HelpPage extends StatelessWidget {
     assert any(n.startswith("1 flutter widgets open the page they are handed (NavTile)")
                for n in source.notes)
     assert any(n.startswith("1 pages handed to such a widget") for n in source.notes)
+
+
+def test_an_arb_file_outside_the_source_folder_is_not_read(tmp_path: Path) -> None:
+    """`l10n.yaml` is the repository's own file: where it points must stay inside the
+    folder that is read, and a linked file is not followed out of it."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.json").write_text(json.dumps({"token": "abc123"}))
+    root = tmp_path / "repo"
+    (root / "lib" / "l10n").mkdir(parents=True)
+    for folder in ("../outside", str(outside)):
+        (root / "l10n.yaml").write_text(f"arb-dir: {folder}\ntemplate-arb-file: secret.json\n")
+        assert texts.arb(root) == ("AppLocalizations", {})
+    (root / "l10n.yaml").unlink()
+    os.symlink(outside / "secret.json", root / "lib" / "l10n" / "app_en.arb")
+    assert texts.arb(root) == ("AppLocalizations", {})
+    (root / "lib" / "l10n" / "app_en.arb").unlink()
+    (root / "lib" / "l10n" / "app_en.arb").write_text(json.dumps({"title": "Home"}))
+    assert texts.arb(root) == ("AppLocalizations", {"title": "Home"})

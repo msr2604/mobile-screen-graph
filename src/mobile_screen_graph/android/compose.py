@@ -34,6 +34,10 @@ _DESTINATION = re.compile(r"\b(composable|dialog|bottomSheet)(?:<\s*([\w.]+)\s*>
 # the start destination, or the first route on a back stack the app keeps itself
 _START = re.compile(r"startDestination\s*=\s*(\"[^\"\n]*\"|[\w.]+)|\b(?:rememberNavBackStack|"
                     r"mutableStateListOf(?:<[\w.]+>)?)\s*\(\s*([\w.]+)")
+# a nested graph: navigation(startDestination = "login", route = "auth") { }, or
+# navigation<AuthGraph>(startDestination = Login) { }
+_NESTED = re.compile(r"\bnavigation\s*(?:<\s*([\w.]+)\s*>)?\s*\(")
+_ROUTE_ARG = re.compile(r"\s*route\s*=\s*")
 # `fun name(`, `fun Receiver.name(`, `fun <T> Receiver<T>.name(`
 _FUN = re.compile(r"\bfun\s+(?:<[^>\n]*>\s*)?(?:[\w.?]+(?:<[^>\n]*>)?\.)?(\w+)\s*\(")
 _DECLARED = re.compile(r"\bfun\s+(?:<[^>\n]*>\s*)?(?:[\w.?]+(?:<[^>\n]*>)?\.)?$")
@@ -425,13 +429,53 @@ def _start_key(route: str, dests: dict[str, SourceScreen],
     return "" if route.startswith("\"") else key(_named(route))
 
 
+def _nested_graphs(f: ComposeFile) -> list[tuple[int, int, str]]:
+    """The nested graphs a file declares: where each one's arguments start and end, and
+    its route as written (its route type, or its `route =` argument; "" with neither)."""
+    found: list[tuple[int, int, str]] = []
+    for m in _NESTED.finditer(f.masked):
+        close = close_of(f.text, m.end() - 1, "(", ")")
+        named = [a for a in split_top(f.text[m.end():close]) if _ROUTE_ARG.match(a)]
+        route = m.group(1) or (_ROUTE_ARG.sub("", named[0], count=1).strip() if named else "")
+        found.append((m.end(), close, route))
+    return found
+
+
+def _graph_start(tops: list[str], nested: list[tuple[str, str]], back_stack: str,
+                 dests: dict[str, SourceScreen], strings: compose_routes.StringRoutes) -> str:
+    """The start destination's key. `tops` are the starts of the graphs that are not
+    nested, as written; `nested` each nested graph's (route, start). The top graph's start
+    is the app's, whichever file is read first. When it names a nested graph, the app
+    starts where that graph does. With no top graph, the first nested graph's start
+    counts, and with no graph at all the first route on the app's back stack."""
+    if not tops:
+        return _start_key(nested[0][1] if nested else back_stack, dests, strings)
+    start = _start_key(tops[0], dests, strings)
+    if start in dests:
+        return start
+    by_route = compose_routes.StringRoutes(strings.constants)
+    by_name: dict[str, str] = {}
+    for route, written in nested:
+        inner = _start_key(written, dests, strings)
+        if inner in dests and route:
+            by_route.add(route, inner)             # a string, or a constant that holds one
+            if not route.startswith("\""):
+                by_name.setdefault(key(_named(route)), inner)
+    found = sorted(by_route.match(tops[0]))
+    if found:
+        return found[0]
+    return "" if tops[0].startswith("\"") else by_name.get(key(_named(tops[0])), "")
+
+
 def compose(root: Path, notes: list[str] | None = None,
             ) -> tuple[list[SourceScreen], list[SourcePath], str]:
     """Compose destinations, the navigate() calls between them, and the start destination.
     `notes` collects what a person should know about the count."""
     files: dict[str, ComposeFile] = {}
     dests: dict[str, SourceScreen] = {}
-    start_name = back_stack = ""
+    back_stack = ""
+    tops: list[str] = []
+    nested: list[tuple[str, str]] = []
     twice: set[str] = set()
     for path in scan.source_files(root, (".kt",)):
         text = read_code(path)
@@ -450,13 +494,18 @@ def compose(root: Path, notes: list[str] | None = None,
         for route, dest in f.routes:
             strings.add(route, dest)
     for f in files.values():
+        graphs = _nested_graphs(f)
         for first in _START.finditer(f.masked):
-            if first.group(1) and not start_name:
-                start_name = f.text[first.start(1):first.end(1)]
+            if first.group(1):
+                written = f.text[first.start(1):first.end(1)]
+                inside = [route for begin, end, route in graphs if begin <= first.start() < end]
+                if inside:
+                    nested.append((inside[-1], written))
+                else:
+                    tops.append(written)
             elif first.group(2) and not back_stack and _resolve(first.group(2), dests):
                 back_stack = first.group(2)        # the first route on the app's back stack
-    start_name = start_name or back_stack
-    start = _start_key(start_name, dests, strings)
+    start = _graph_start(tops, nested, back_stack, dests, strings)
     ordered = sorted(_edges(files, dests, start, routes, strings,
                             [] if notes is None else notes).values(),
                      key=lambda p: (p.src, p.dst))

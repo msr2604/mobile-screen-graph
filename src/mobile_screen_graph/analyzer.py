@@ -116,16 +116,16 @@ def _read(readers: list[ToolkitReader], root: Path, notes: list[str],
         screens += [s for s in mine if s.name not in known]
     paths: list[SourcePath] = []
     start = ""
-    for position, (reader, mine) in enumerate(found):
+    for reader, mine in found:
         words = reader.texts(root, mine)
         for s in mine:
             if words.get(s.name):
                 s.texts = words[s.name]
         paths += reader.paths(root, mine, screens)
         own_start = reader.start(root, screens)
-        if position == 0:
+        if not start:                  # the first reader that finds a start names it
             start = own_start
-        elif own_start and start and own_start != start:
+        elif own_start and own_start != start:
             paths.append(SourcePath(start, own_start, [START_PATH]))   # the host opens it
     same: dict[str, str] = {}
     for reader, _ in found:

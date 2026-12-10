@@ -2,9 +2,12 @@
 on to the next line, a view that is a view only through an extension, Objective-C code
 owned by the screen whose `@implementation` holds it, and braces inside strings."""
 
+import os
+import time
 from pathlib import Path
 
 from mobile_screen_graph import App, Framework, Platform, analyze
+from mobile_screen_graph.ios import swiftui_texts
 from mobile_screen_graph.lang import swift
 from mobile_screen_graph.model import SourceMap
 
@@ -218,3 +221,40 @@ def test_the_words_of_a_screen_are_still_read_from_its_strings(tmp_path: Path) -
     source = read(tmp_path, {"App.swift": SHEET}, Framework.SWIFTUI)
     detail = next(s for s in source.screens if s.name == "DetailView")
     assert "} close" in detail.texts
+
+
+# --- 6. files read -------------------------------------------------------------------------
+
+def test_a_linked_strings_file_is_not_read(tmp_path: Path) -> None:
+    """A link in the repository may point at any file on the machine: only the app's own
+    string tables are read."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Secret.strings").write_text('"secret" = "abc123";\n')
+    (outside / "Secret.xcstrings").write_text(
+        '{"strings": {"token": {"localizations": {"en": {"stringUnit": {"value": "abc"}}}}}}')
+    root = tmp_path / "repo"
+    (root / "App" / "en.lproj").mkdir(parents=True)
+    (root / "App" / "en.lproj" / "Localizable.strings").write_text('"title" = "Home";\n')
+    os.symlink(outside / "Secret.strings", root / "App" / "en.lproj" / "Linked.strings")
+    os.symlink(outside / "Secret.xcstrings", root / "App" / "Linked.xcstrings")
+    assert swiftui_texts.table(root) == {"title": "Home"}
+
+
+# --- 7. headers that never close -----------------------------------------------------------
+
+def test_headers_that_never_close_are_read_in_linear_time() -> None:
+    """An attribute with no `)`, a generic list with no `>` and a base list with no `{`
+    were each read to the end of the file from every line. Now each stops after a length no
+    header written by hand reaches, and a long header on several lines is still read."""
+    began = time.monotonic()
+    for line in ("@a(\n", "class A: b\n", "class A<\n", "extension A: b\n"):
+        text = line * 10_000
+        assert swift.classes(text, "A.swift") == []
+        assert swift.extensions(text, "A.swift") == []
+    assert time.monotonic() - began < 4
+    bases = ",\n    ".join(f"Protocol{i}" for i in range(60))
+    text = ("@available(iOS 13,\n           *)\nfinal class Long<T: A,\n    U: B> :\n"
+            f"    {bases} {{\n}}")
+    found = swift.classes(text, "A.swift")
+    assert [(c.name, len(c.supers), c.line) for c in found] == [("Long", 60, 3)]

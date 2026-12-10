@@ -77,18 +77,39 @@ def _tooling(folders: list[str]) -> bool:
 _DECLARATION = re.compile(r"(.*\s)?(class|struct|interface|protocol|extension|object)\s")
 
 
+def small_file(path: Path) -> bool:
+    """A file that is safe to read whole: a regular file (no device or pipe), not a link
+    (it may point outside the repository), and not too large to be written by hand."""
+    return (not path.is_symlink() and path.is_file()
+            and path.stat().st_size <= MAX_FILE_BYTES)
+
+
+def read_inside(path: Path, root: Path) -> str:
+    """The text of a file the repository names itself (a config file at a fixed place, a
+    path written in a setting), or "" when it must not be read: it is missing, is not a
+    `small_file`, or is outside `root` once the links on the way to it are followed."""
+    try:
+        if not small_file(path) or not path.resolve().is_relative_to(root.resolve()):
+            return ""
+        return path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+
+
 def source_files(root: Path, exts: Iterable[str]) -> list[Path]:
-    """The app's own code files under `root` with one of `exts`, in a fixed order. A link
-    is not followed (it may point outside the repository), and a file too large to be
-    written by hand is left out."""
+    """The app's own files under `root` with one of `exts`, in a fixed order. A link is
+    not followed (it may point outside the repository), a file too large to be written by
+    hand is left out, and a folder whose files are all skipped is not walked."""
     wanted = tuple(exts)
     found = []
-    for folder, _, names in os.walk(root, followlinks=False):   # the same on every Python
+    for folder, dirs, names in os.walk(root, followlinks=False):   # the same on every Python
+        here = Path(folder).relative_to(root).as_posix()
+        below = "" if here == "." else f"{here}/"
+        # no rule in `skipped` is about a file named "_": this asks about the folder alone
+        dirs[:] = [d for d in dirs if not skipped(f"{below}{d}/_")]
         for name in names:
             p = Path(folder) / name
-            if (p.suffix in wanted and not p.is_symlink() and p.is_file()
-                    and not skipped(p.relative_to(root).as_posix())
-                    and p.stat().st_size <= MAX_FILE_BYTES):
+            if p.suffix in wanted and not skipped(f"{below}{name}") and small_file(p):
                 found.append(p)
     return sorted(found)
 

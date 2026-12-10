@@ -9,17 +9,20 @@ from mobile_screen_graph.code import ClassDef, blank_strings, line_of, split_top
 
 # The header may run over several lines (`final class A:\n    UIViewController, B {`), so
 # what follows the colon is read up to the `{` that opens the body, line breaks and all.
+# Each run that may cross lines has a length limit, far above any header written by hand:
+# without one, a file of headers that never close is read again from every line. The
+# list after the colon takes its own leading spaces (`_supers` drops them).
 CLASS_HEAD = re.compile(
-    r"^[ \t]*((?:@\w+(?:\([^)]*\))?[ \t]+|\w+[ \t]+)*)(class|struct)[ \t]+(\w+)"
-    r"(?:<[^>{]*>)?\s*:\s*([^{};]+)\{", re.M)
+    r"^[ \t]*((?:@\w+(?:\([^)]{0,400}\))?[ \t]+|\w+[ \t]+)*)(class|struct)[ \t]+(\w+)"
+    r"(?:<[^>{]{0,400}>)?\s*:([^{};]{1,2000})\{", re.M)
 # any class or struct declaration, with or without supertypes (`struct Name {`)
 _DECLARED = re.compile(
-    r"^[ \t]*(?:(?:@\w+(?:\([^)]*\))?[ \t]+|\w+[ \t]+)*)(?:class|struct)[ \t]+"
+    r"^[ \t]*(?:(?:@\w+(?:\([^)]{0,400}\))?[ \t]+|\w+[ \t]+)*)(?:class|struct)[ \t]+"
     r"(?!(?:func|var|let|subscript|init|deinit)\b)(\w+)", re.M)
 # `extension Name: Protocol, Other where ... {`
 EXTENSION_HEAD = re.compile(
-    r"^[ \t]*(?:(?:@\w+(?:\([^)]*\))?[ \t]+|\w+[ \t]+)*)extension[ \t]+([\w.]+)"
-    r"(?:<[^>{]*>)?\s*:\s*([^{};]+)\{", re.M)
+    r"^[ \t]*(?:(?:@\w+(?:\([^)]{0,400}\))?[ \t]+|\w+[ \t]+)*)extension[ \t]+([\w.]+)"
+    r"(?:<[^>{]{0,400}>)?\s*:([^{};]{1,2000})\{", re.M)
 _WHERE = re.compile(r"\bwhere\b")
 
 

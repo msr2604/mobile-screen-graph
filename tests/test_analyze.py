@@ -776,3 +776,22 @@ def test_a_version_is_not_matched_to_a_longer_one_or_a_beta_when_its_own_tag_is_
 def test_success_and_thanks_count_only_as_the_last_word(name: str, safety: bool) -> None:
     """"SuccessStoriesActivity" is a page of stories, not the end of a payment."""
     assert bool(SAFETY_WORDS.search(name_words(name))) is safety
+
+
+def test_a_later_readers_start_is_the_apps_when_the_first_finds_none(tmp_path: Path) -> None:
+    """The manifest read here has no launcher (it is in another module), so the views
+    reader finds no start. The Compose graph's start is then the app's."""
+    (tmp_path / "AndroidManifest.xml").write_text(
+        '<manifest><application><activity android:name=".HostActivity" />'
+        "</application></manifest>")
+    (tmp_path / "HostActivity.kt").write_text("class HostActivity : ComponentActivity()")
+    (tmp_path / "Nav.kt").write_text("""
+        fun Graph(nav: NavController) {
+            NavHost(nav, startDestination = HomeRoute) {
+                composable<HomeRoute> { Home(onOpen = { nav.navigate(DetailRoute) }) }
+                composable<DetailRoute> { Detail() }
+            }
+        }""")
+    source = analyze(demo_app(), Platform.ANDROID, tmp_path)
+    assert source.start == "HomeRoute"
+    assert not [p for p in source.paths if p.dst == "HomeRoute"]

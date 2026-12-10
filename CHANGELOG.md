@@ -69,6 +69,29 @@ Fixes from a third review. The Wikipedia counts are still unchanged.
   listed screen, even when a nested navigator sets its own.
 - Expo Router: URLs written with a group (`/(tabs)/items/7`) match their screen.
 
+Files read, the start screen and slow patterns.
+
+- Files read: every toolkit reader now lists and reads files the same guarded way. A
+  link is not followed, a file over 2 MB is not read, and a path that leaves the folder
+  given is not read. Before, Android manifests and `res/values` files, iOS `.strings`
+  and `.xcstrings` tables, and the React Native `tsconfig.json`, `jsconfig.json`, Babel
+  config and `package.json` were read without these checks.
+- Flutter: `arb-dir` and `template-arb-file` in `l10n.yaml` cannot point outside the
+  source folder (`../..`, a full path or a link); such a file is not read.
+- Folders that are never the app's code (`node_modules`, `Pods`, `.git`, `.gradle`,
+  `DerivedData`, build output and the like) are no longer walked: before, every file in
+  them was visited and then left out. The files read are the same.
+- Compose: the start screen is the top graph's `startDestination`, not the first one in
+  file order, so a nested `navigation(startDestination = ...)` in an earlier file no
+  longer wins. A top graph that starts at a nested graph starts where that graph does.
+- Android: when the manifest read has no launcher activity but the Compose graph has a
+  start, that start is the app's (it was "not found" before).
+- Slow patterns: an Android values file or manifest full of tags that never close, and a
+  Swift file full of headers that never close, were read again from every tag or line,
+  so the time grew with the square of the file's size. Now it grows with the size. In
+  Swift, an attribute's arguments and a generic list may be up to 400 characters and a
+  base list up to 2,000. In Android XML, an opening tag with a `<` inside it is not read.
+
 ## 0.3.0 (2026-12-08)
 
 Fixes from a review, mostly about accuracy. On the Wikipedia app: the same 157 screens;

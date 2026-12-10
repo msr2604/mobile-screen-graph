@@ -29,8 +29,10 @@ nothing ("Route" is a bus route in a transit app).
 - Reading or comparing a route (`is Route.Home`, `== Route.Home`, `Route.Home::class`,
   `toRoute<Route.Home>()`, a `when` condition) opens nothing, and neither does the start
   route given to `NavHost` or a back stack.
-- The start is the graph's `startDestination`, else the first route on the app's back
-  stack (`rememberNavBackStack(Route.Home)`).
+- The start is the top graph's `startDestination`, else the first route on the app's back
+  stack (`rememberNavBackStack(Route.Home)`). A nested graph's own start
+  (`navigation(startDestination = ...)`) counts when the top graph starts at that graph,
+  or when no top graph is found.
 
 A route handed on outside every destination's code (a view model reached through an
 interface, a deep link) is not a path; the source map's notes count those places.

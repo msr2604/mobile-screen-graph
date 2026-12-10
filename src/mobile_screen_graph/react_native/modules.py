@@ -243,7 +243,7 @@ def aliases(root: Path) -> Aliases:
     prefixes: list[tuple[str, str]] = []
     bases: list[str] = []
     for name in ("tsconfig.json", "jsconfig.json"):
-        options = _json(root / name).get("compilerOptions")
+        options = _json(root, name).get("compilerOptions")
         if not isinstance(options, dict):
             continue
         base_url = options.get("baseUrl")
@@ -259,8 +259,7 @@ def aliases(root: Path) -> Aliases:
             bases.append(base)
     for name in ("babel.config.js", "babel.config.cjs", ".babelrc", ".babelrc.js",
                  "babel.config.json"):
-        path = root / name
-        text = read_code(path) if path.is_file() else ""
+        text = strip_comments(scan.read_inside(root / name, root))
         found = _RESOLVER.search(text)
         if not found:
             continue
@@ -277,14 +276,12 @@ def aliases(root: Path) -> Aliases:
     return Aliases(tuple(patterns), tuple(prefixes), tuple(dict.fromkeys(bases)))
 
 
-def _json(path: Path) -> dict[str, object]:
-    """A JSON config file as written by hand (comments and trailing commas allowed);
-    empty when it is missing or unreadable."""
-    if not path.is_file():
-        return {}
+def _json(root: Path, name: str) -> dict[str, object]:
+    """A JSON config file at the app's root, as written by hand (comments and trailing
+    commas allowed); empty when it is missing or unreadable (`scan.read_inside`)."""
     try:
         raw = json.loads(_TRAILING_COMMA.sub(r"\1", strip_comments(
-            path.read_text(encoding="utf-8", errors="ignore"))))
+            scan.read_inside(root / name, root))))
     except ValueError:
         return {}
     return raw if isinstance(raw, dict) else {}

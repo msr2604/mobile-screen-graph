@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from mobile_screen_graph import scan
-from mobile_screen_graph.android.resources import XML_REF, read_xml
+from mobile_screen_graph.android.resources import XML_REF, elements, read_xml
 from mobile_screen_graph.model import SourcePath, SourceScreen
 
 EXTS = (".kt", ".java")
@@ -23,16 +23,15 @@ FRAGMENT_ROOTS = {"Fragment", "DialogFragment", "BottomSheetDialogFragment",
 # The tag name is checked up to its end: `\b` alone would take `<activity-alias` for
 # `<activity`, since `-` ends a word.
 _ACTIVITY_TAG = re.compile(r"<activity(?=[\s/>])[^>]*?android:name\s*=\s*\"([^\"]+)\"", re.S)
-# One <activity> or <activity-alias>: its attributes, then either "/>" (no body) or its
-# body up to the closing tag. An activity written on one line must not swallow the next.
+# The opening tag of one <activity> or <activity-alias>, with its attributes: a `>` in
+# quotes does not end it. `elements` gives its body ("" after "/>"), so an activity
+# written on one line does not swallow the next.
 _LAUNCHER_BLOCK = re.compile(
-    r"<(activity-alias|activity)(?=[\s/>])((?:[^>\"]|\"[^\"]*\")*?)(?:/>|>(.*?)</\1\s*>)",
-    re.S)
+    r"<(activity-alias|activity)(?=[\s/>])((?:[^<>\"]|\"[^<\"]*\")*)>")
 
 
 def _manifests(root: Path) -> list[Path]:
-    return [m for m in sorted(root.rglob("AndroidManifest.xml"))
-            if not scan.skipped(m.relative_to(root).as_posix())]
+    return [m for m in scan.source_files(root, (".xml",)) if m.name == "AndroidManifest.xml"]
 
 
 def manifest_activities(root: Path) -> set[str]:
@@ -49,8 +48,8 @@ def launcher(root: Path) -> str:
         if "debug" in manifest.relative_to(root).as_posix().lower():
             continue
         text = read_xml(manifest)
-        for block in _LAUNCHER_BLOCK.finditer(text):
-            attributes, body = block.group(2), block.group(3) or ""
+        for block, body in elements(text, _LAUNCHER_BLOCK):
+            attributes = block.group(2)
             if "category.LAUNCHER" not in body:
                 continue
             target = (re.search(r'targetActivity="([^"]+)"', attributes)

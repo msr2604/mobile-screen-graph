@@ -2,12 +2,13 @@
 manifest comments, `when` branches on two lines, route names that are not routes, and class
 headers with nested generics."""
 
+import os
 import time
 from pathlib import Path
 
 from mobile_screen_graph.android import compose_routes, compose_texts, views
 from mobile_screen_graph.android.compose import compose
-from mobile_screen_graph.android.resources import Resources
+from mobile_screen_graph.android.resources import Resources, elements
 from mobile_screen_graph.lang import java, kotlin
 
 
@@ -248,3 +249,119 @@ def test_a_kotlin_class_with_nested_generics_has_its_superclass_read() -> None:
     """The Kotlin form, and a constructor default holding a bracket in a string."""
     text = 'class Foo<T : Comparable<T>>(val s: String = "(") : Bar() {\n}'
     assert [(c.name, c.supers) for c in kotlin.classes(text, "F")] == [("Foo", ("Bar",))]
+
+
+# 7. files read
+
+
+def test_a_linked_manifest_or_strings_file_is_not_read(tmp_path: Path) -> None:
+    """A link in the repository may point at any file on the machine: it is not read, as
+    for code files."""
+    outside = write(tmp_path / "outside", {
+        "AndroidManifest.xml": '<manifest><activity android:name=".SecretActivity" /></manifest>',
+        "strings.xml": '<resources><string name="secret">abc123</string></resources>'})
+    root = write(tmp_path / "repo", {
+        "app/src/main/res/values/own.xml":
+            '<resources><string name="own">Mine</string></resources>'})
+    main = root / "app" / "src" / "main"
+    os.symlink(outside / "AndroidManifest.xml", main / "AndroidManifest.xml")
+    os.symlink(outside / "strings.xml", main / "res" / "values" / "strings.xml")
+    assert views.manifest_activities(root) == set()
+    assert views.launcher(root) == ""
+    assert Resources(root).texts == {"string:own": {"Mine"}}
+
+
+# 8. the start of a graph with nested graphs
+
+NESTED_AUTH = """fun NavGraphBuilder.authGraph(nav: NavController) {
+    navigation(startDestination = "login", route = "auth") {
+        composable("login") { Login(onDone = { nav.navigate("home") }) }
+        composable("signup") { }
+    }
+}"""
+
+
+def test_the_top_graphs_start_wins_over_a_nested_graphs(tmp_path: Path) -> None:
+    """`auth/AuthGraph.kt` is read before `nav/AppNavHost.kt`, but its graph is nested: the
+    app starts where the NavHost says."""
+    write(tmp_path, {"auth/AuthGraph.kt": NESTED_AUTH, "nav/AppNavHost.kt": """
+@Composable fun AppNavHost(nav: NavHostController) {
+    NavHost(nav, startDestination = "home") {
+        composable("home") { Home(onSignIn = { nav.navigate("login") }) }
+        authGraph(nav)
+    }
+}"""})
+    assert graph(tmp_path)[2] == "home"
+
+
+def test_a_graph_that_starts_at_a_nested_graph_starts_where_that_one_does(
+        tmp_path: Path) -> None:
+    """`startDestination = "auth"` names the nested graph: its own start is the app's. A
+    typed graph (`navigation<AuthGraph>`) is named by its route type."""
+    write(tmp_path, {"a/Other.kt": NESTED_AUTH.replace("login", "terms").replace(
+        "signup", "privacy").replace('"auth"', '"legal"'),
+        "auth/AuthGraph.kt": NESTED_AUTH, "nav/AppNavHost.kt": """
+@Composable fun AppNavHost(nav: NavHostController) {
+    NavHost(nav, startDestination = "auth") {
+        composable("home") { }
+        authGraph(nav)
+    }
+}"""})
+    assert graph(tmp_path)[2] == "login"
+    typed = write(tmp_path / "typed", {"Nav.kt": """
+@Composable fun AppNavHost(nav: NavHostController) {
+    NavHost(nav, startDestination = AuthGraph) {
+        composable<Home> { }
+        navigation<AuthGraph>(startDestination = Login) {
+            composable<Login> { }
+        }
+    }
+}"""})
+    assert graph(typed)[2] == "Login"
+
+
+def test_a_nested_graph_alone_still_gives_the_start(tmp_path: Path) -> None:
+    write(tmp_path, {"auth/AuthGraph.kt": NESTED_AUTH})
+    assert graph(tmp_path)[2] == "login"
+
+
+# 9. tags that never close
+
+
+def test_tags_that_never_close_are_read_in_linear_time(tmp_path: Path) -> None:
+    """A values file or a manifest full of opening tags with no closing tag was read again
+    from every tag. 20,000 of them took over a minute; now each is passed once."""
+    began = time.monotonic()
+    root = write(tmp_path, {
+        "app/src/main/res/values/strings.xml":
+            '<string name="a">\n' * 20_000 + '<string-array name="b">' + "<item>\n" * 20_000
+            + "</string-array>",
+        "app/src/main/AndroidManifest.xml": '<activity android:name=".A">\n' * 20_000})
+    assert Resources(root).texts == {}
+    assert views.launcher(root) == ""
+    assert time.monotonic() - began < 2
+
+
+def test_strings_and_activities_are_read_as_before(tmp_path: Path) -> None:
+    """What `elements` gives for well-formed files: bodies up to the first closing tag,
+    "" for `<a ... />`, and a `>` inside an attribute's quotes does not end the tag."""
+    root = write(tmp_path, {"app/src/main/res/values/strings.xml": """<resources>
+  <string name="hello" translatable="false" >Hello <b>you</b></string >
+  <string name="empty"/>
+  <string-array name="days"><item>Mon</item><item >Tue</item><item>@string/hello</item>
+  </string-array>
+  <array name="sizes"><item>1</item></array>
+</resources>""", "app/src/main/AndroidManifest.xml": """<manifest><application>
+  <activity android:name=".One" android:label="a > b" />
+  <activity android:name=".Two" android:label="c > d"><intent-filter>
+    <category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity>
+</application></manifest>"""})
+    found = Resources(root)
+    assert found.texts == {"string:hello": {"Hello you"}, "string:empty": {""},
+                           "array:days": {"Mon", "Tue"}, "array:sizes": {"1"}}
+    assert found.shown("array:days") == {"Mon", "Tue", "Hello you"}
+    assert views.launcher(root) == "Two"
+    blocks = [(m.group(2), body) for m, body in elements(
+        '<activity android:name=".A"/><activity\nandroid:name=".B">x</activity >',
+        views._LAUNCHER_BLOCK)]
+    assert blocks == [(' android:name=".A"/', ""), ('\nandroid:name=".B"', "x")]

@@ -3,11 +3,21 @@ which lines count as paths and how sure they are, scope rules, and the command."
 
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from mobile_screen_graph import App, Framework, Platform, Scope, ScopeRule, SetupError, analyze
+from mobile_screen_graph import (
+    App,
+    Framework,
+    Platform,
+    Scope,
+    ScopeRule,
+    SetupError,
+    analyze,
+    scan,
+)
 from mobile_screen_graph.cli import guess_platform, main
 from mobile_screen_graph.code import (
     blank_strings,
@@ -18,7 +28,7 @@ from mobile_screen_graph.code import (
 )
 from mobile_screen_graph.lang import objc
 from mobile_screen_graph.model import SCHEMA, Certainty, SourcePath
-from mobile_screen_graph.scan import find_references, source_files
+from mobile_screen_graph.scan import find_references, read_inside, source_files
 from mobile_screen_graph.triggers import label
 
 
@@ -131,6 +141,64 @@ def test_a_linked_folder_is_not_followed(tmp_path: Path) -> None:
     (repo / "A.kt").write_text("class A")
     os.symlink(outside, repo / "linked")
     assert [p.name for p in source_files(repo, [".kt"])] == ["A.kt"]
+
+
+def test_a_linked_file_or_one_too_large_is_not_read(tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    outside = tmp_path / "outside.kt"
+    outside.write_text("class Secret")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "A.kt").write_text("class A")
+    (repo / "Big.kt").write_text("class Big" + " " * 100)
+    os.symlink(outside, repo / "Linked.kt")
+    monkeypatch.setattr(scan, "MAX_FILE_BYTES", 50)
+    assert [p.name for p in source_files(repo, [".kt"])] == ["A.kt"]
+    assert read_inside(repo / "A.kt", repo) == "class A"
+    assert read_inside(repo / "Big.kt", repo) == ""
+    assert read_inside(repo / "Linked.kt", repo) == ""
+    assert read_inside(repo / "missing.kt", repo) == ""
+    assert read_inside(repo, repo) == ""                    # a folder is not a file
+
+
+def test_a_file_outside_the_folder_is_not_read(tmp_path: Path) -> None:
+    """A path that leaves the folder is refused: with `..`, written in full, or through a
+    linked folder."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.json").write_text('{"token": "abc"}')
+    repo = tmp_path / "repo"
+    (repo / "config").mkdir(parents=True)
+    (repo / "config" / "own.json").write_text("{}")
+    os.symlink(outside, repo / "linked")
+    assert read_inside(repo / "config" / ".." / "config" / "own.json", repo) == "{}"
+    assert read_inside(repo / ".." / "outside" / "secret.json", repo) == ""
+    assert read_inside(repo / str(outside / "secret.json"), repo) == ""
+    assert read_inside(repo / "linked" / "secret.json", repo) == ""
+
+
+def test_folders_that_are_never_the_apps_code_are_not_walked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Dependencies and build output can hold far more files than the app: they are not
+    entered at all. A `build` folder inside the app's code is still read."""
+    left_out = ["node_modules/pkg/deep/N.kt", ".git/objects/G.kt", "Pods/Lib/P.kt",
+                ".gradle/8.0/C.kt", "DerivedData/Build/D.kt", "app/build/generated/deep/B.kt"]
+    for rel in ["app/src/main/java/com/acme/A.kt", "lib/features/build/B.kt", *left_out]:
+        (tmp_path / rel).parent.mkdir(parents=True)
+        (tmp_path / rel).write_text("class X")
+    walked: list[str] = []
+    walk = os.walk
+
+    def spy(top: Path, followlinks: bool = False) -> Iterator[tuple[str, list[str], list[str]]]:
+        for folder, dirs, names in walk(top, followlinks=followlinks):
+            walked.append(Path(folder).relative_to(tmp_path).as_posix())
+            yield folder, dirs, names
+
+    monkeypatch.setattr(scan.os, "walk", spy)
+    found = [p.relative_to(tmp_path).as_posix() for p in source_files(tmp_path, [".kt"])]
+    assert found == ["app/src/main/java/com/acme/A.kt", "lib/features/build/B.kt"]
+    tops = {rel.split("/")[0] for rel in left_out} - {"app"}
+    assert not [w for w in walked if w.split("/")[0] in tops or w.startswith("app/build")]
 
 
 # ---- scope rules -------------------------------------------------------------------------

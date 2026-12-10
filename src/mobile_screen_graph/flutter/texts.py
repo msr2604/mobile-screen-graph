@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-from mobile_screen_graph import words
+from mobile_screen_graph import scan, words
 from mobile_screen_graph.flutter.widgets import Code, Piece
 
 _SHOWN = re.compile(r"\b(?:Text|SelectableText|Tooltip|Tab)\s*\(\s*(?:\w+\s*:\s*)?"
@@ -28,15 +28,12 @@ _SETTING = re.compile(r"^\s*([\w-]+)\s*:\s*['\"]?([^'\"\n#]+?)['\"]?\s*(?:#.*)?$
 
 def arb(root: Path) -> tuple[str, dict[str, str]]:
     """The class that reads the app's translations, and the default-language words by key."""
-    settings = {}
-    yaml = root / "l10n.yaml"
-    if yaml.is_file():
-        settings = dict(_SETTING.findall(yaml.read_text(encoding="utf-8", errors="ignore")))
+    settings = dict(_SETTING.findall(scan.read_inside(root / "l10n.yaml", root)))
     folder = root / settings.get("arb-dir", "lib/l10n")
     template = folder / settings.get("template-arb-file", "app_en.arb")
-    try:
-        raw = json.loads(template.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    try:        # the two settings are the repository's own words: they may point anywhere
+        raw = json.loads(scan.read_inside(template, root))
+    except ValueError:
         raw = {}
     found = {k: v for k, v in raw.items() if isinstance(v, str) and not k.startswith("@")}
     return settings.get("output-class", "AppLocalizations"), found

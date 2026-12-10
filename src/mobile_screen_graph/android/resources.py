@@ -7,15 +7,16 @@ Android draws it: tags dropped, runs of spaces made one (outside quotes), escape
 
 import html
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from mobile_screen_graph import scan
 
 CODE_REF = re.compile(r"\bR\.(string|array)\.(\w+)")       # in Kotlin or Java
 XML_REF = re.compile(r"@(string|array)/(\w+)")            # in a layout or another value
-_RESOURCE = re.compile(
-    r"<(string|string-array|array)\s+name=\"(\w+)\"[^>]*?(?:/>|>(.*?)</\1\s*>)", re.S)
-_ITEM = re.compile(r"<item[^>]*>(.*?)</item>", re.S)
+# opening tags only (`elements` finds where each one closes); no tag has a `<` inside it
+_RESOURCE = re.compile(r"<(string|string-array|array)\s+name=\"(\w+)\"[^<>]*>")
+_ITEM = re.compile(r"<(item)[^<>]*>")
 
 
 _XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -26,6 +27,31 @@ def read_xml(path: Path) -> str:
     string commented out (`<!-- <activity .../> -->`) is not part of the app."""
     text = path.read_text(encoding="utf-8", errors="ignore")
     return _XML_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def elements(text: str, opening: re.Pattern[str]) -> Iterator[tuple[re.Match[str], str]]:
+    """Each element of `text` that `opening` starts, with its body ("" for `<a ... />`):
+    the text up to the first closing tag of its name. `opening` matches a whole opening
+    tag and its first group is the tag's name. One that is never closed is no element.
+    The text is read once: a tag name with no closing tag left is not looked for again."""
+    closing: dict[str, re.Pattern[str] | None] = {}
+    at = 0
+    while found := opening.search(text, at):
+        at = found.start() + 1
+        if found.group(0).endswith("/>"):
+            yield found, ""
+            at = found.end()
+            continue
+        name = found.group(1)
+        if name not in closing:
+            closing[name] = re.compile(rf"</{re.escape(name)}\s*>")
+        close = closing[name]
+        end = close.search(text, found.end()) if close else None
+        if end is None:
+            closing[name] = None
+            continue
+        yield found, text[found.end():end.start()]
+        at = end.end()
 
 
 def drawn(raw: str) -> str:
@@ -50,13 +76,14 @@ class Resources:
     def __init__(self, root: Path) -> None:
         self.texts: dict[str, set[str]] = {}
         self.links: dict[str, set[str]] = {}
-        for path in sorted(root.rglob("*.xml")):
-            if path.parent.name != "values" or scan.skipped(path.relative_to(root).as_posix()):
+        for path in scan.source_files(root, (".xml",)):
+            if path.parent.name != "values":
                 continue
-            for m in _RESOURCE.finditer(read_xml(path)):
+            for m, body in elements(read_xml(path), _RESOURCE):
                 kind = "string" if m.group(1) == "string" else "array"
-                body = m.group(3) or ""
-                values = [body] if kind == "string" else _ITEM.findall(body)
+                values = [body] if kind == "string" else [
+                    item for tag, item in elements(body, _ITEM)
+                    if not tag.group(0).endswith("/>")]
                 for value in values:
                     self._add(f"{kind}:{m.group(2)}", value.strip())
 

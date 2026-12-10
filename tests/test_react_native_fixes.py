@@ -3,6 +3,7 @@ navigator variable drawing two navigators, and a component typed with an arrow i
 type. Each is read from a small made-up app."""
 
 import json
+import os
 from pathlib import Path
 
 from mobile_screen_graph import App, Framework, Platform, SourceMap, analyze
@@ -268,6 +269,25 @@ def test_a_package_name_is_still_not_the_apps_code(tmp_path: Path) -> None:
     assert code.module("x.ts", "@/a") == ["src/a.ts"]
     assert code.module("x.ts", "react-native") == []
     assert code.module("x.ts", "@scope/lib") == []
+
+
+def test_a_linked_config_file_is_not_read(tmp_path: Path) -> None:
+    """A `tsconfig.json` or `package.json` that is a link may point at any file on the
+    machine: it is not read."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "tsconfig.json").write_text(
+        json.dumps({"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}))
+    (outside / "package.json").write_text(json.dumps({"dependencies": {"expo-router": "3"}}))
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "a.ts").write_text("export const a = 1;\n")
+    os.symlink(outside / "tsconfig.json", root / "tsconfig.json")
+    os.symlink(outside / "package.json", root / "package.json")
+    code = modules.read(root)
+    assert modules.aliases(root) == modules.Aliases((), (), ())
+    assert code.module("x.ts", "@/a") == []
+    assert not expo.uses_router(root, code)
 
 
 # one navigator variable, two navigators ------------------------------------------------

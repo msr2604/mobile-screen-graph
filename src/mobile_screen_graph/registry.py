@@ -1,7 +1,8 @@
 """Which toolkit readers count an app's screens, by its framework (kinds.Framework).
 
-Readers run in the order listed. The first one's start screen is the app's; a later
-reader's start screen is reached from it (an Android activity hosting a Compose graph).
+Readers run in the order listed. The first one that finds a start screen names the
+app's; a later reader's start screen is reached from it (an Android activity hosting a
+Compose graph).
 `native` is the platform's own toolkits together, as an app often mixes them.
 """
 
