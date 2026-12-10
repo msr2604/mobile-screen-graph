@@ -3,6 +3,7 @@
 [![ci](https://github.com/msr2604/mobile-screen-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/msr2604/mobile-screen-graph/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/msr2604/mobile-screen-graph/blob/main/LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/msr2604/mobile-screen-graph/blob/main/CONTRIBUTING.md)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25038411.svg)](https://doi.org/10.5281/zenodo.25038411)
 
 **Point it at a mobile app's source code. It lists every screen, every way to get from
 one screen to another, and which screens a signed-out user can actually reach.**
@@ -162,6 +163,8 @@ the box and you are added to [ADOPTERS.md](https://github.com/msr2604/mobile-scr
 If it helps your work, please cite it. GitHub's **Cite this repository** button (on the
 right of the repository page) gives the entry from
 [CITATION.cff](https://github.com/msr2604/mobile-screen-graph/blob/main/CITATION.cff).
+
+DOI (all versions): [10.5281/zenodo.25038411](https://doi.org/10.5281/zenodo.25038411).
 
 Author: Mayuresh Raut ([ORCID 0009-0009-4209-4029](https://orcid.org/0009-0009-4209-4029)).
 
