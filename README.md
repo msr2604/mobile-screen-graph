@@ -7,7 +7,7 @@
 **Point it at a mobile app's source code. It lists every screen, every way to get from
 one screen to another, and which screens a signed-out user can actually reach.**
 
-The command is `screen-graph`. It reads code only: no phone, no build, no AI model, and
+The command is `mobile-screen-graph` (`screen-graph` for short). It reads code only: no phone, no build, no AI model, and
 nothing to install besides Python. It is free and open source, made by Mayuresh Raut.
 
 ![How it works: the app's source code goes to the reader for how the app is built (Android, iOS, Flutter or React Native), which finds screens and paths; each is marked in scope or out of scope; the result is a screen graph as a summary, JSON, Graphviz or Python objects](https://raw.githubusercontent.com/msr2604/mobile-screen-graph/main/docs/images/how-it-works.svg)
@@ -147,10 +147,21 @@ attributes, so your own app records work as they are.
 - Private repositories use your own git sign-in. It never asks for or stores a password.
 - Nothing is sent anywhere. The code stays on your machine.
 
-## How to cite
+> **About the name.** This project is **mobile-screen-graph**. It is not affiliated with, or
+> endorsed by, any other tool or product called "ScreenGraph" or "Screen Graph".
 
-If it helps your work, please cite it. GitHub's **Cite this repository** button gives the
-entry from [CITATION.cff](https://github.com/msr2604/mobile-screen-graph/blob/main/CITATION.cff).
+## 👋 Using it? Tell us
+
+If mobile-screen-graph helped you, even once, please
+[say so with this short form](https://github.com/msr2604/mobile-screen-graph/issues/new?template=using-this.yml).
+It takes a minute. Knowing who uses it, and what for, decides what gets built next. Tick
+the box and you are added to [ADOPTERS.md](https://github.com/msr2604/mobile-screen-graph/blob/main/ADOPTERS.md).
+
+## 📚 How to cite
+
+If it helps your work, please cite it. GitHub's **Cite this repository** button (on the
+right of the repository page) gives the entry from
+[CITATION.cff](https://github.com/msr2604/mobile-screen-graph/blob/main/CITATION.cff).
 
 Author: Mayuresh Raut ([ORCID 0009-0009-4209-4029](https://orcid.org/0009-0009-4209-4029)).
 

@@ -37,6 +37,7 @@ Changelog = "https://github.com/msr2604/mobile-screen-graph/blob/main/CHANGELOG.
 
 [project.scripts]
 screen-graph = "mobile_screen_graph.cli:main"
+mobile-screen-graph = "mobile_screen_graph.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
