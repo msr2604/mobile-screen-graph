@@ -1,0 +1,12 @@
+{
+ "counted_by": "hand, from the code in this folder",
+ "screens": ["MainActivity", "NoteActivity", "SearchActivity", "SettingsActivity",
+             "AboutActivity", "LoginActivity", "DebugActivity", "DeleteDialog"],
+ "paths": ["MainActivity -> NoteActivity", "MainActivity -> SearchActivity",
+           "MainActivity -> SettingsActivity", "MainActivity -> DebugActivity",
+           "NoteActivity -> DeleteDialog", "SettingsActivity -> AboutActivity",
+           "SettingsActivity -> LoginActivity"],
+ "scope": {"MainActivity": "in", "NoteActivity": "in", "SearchActivity": "in",
+           "SettingsActivity": "in", "AboutActivity": "in", "LoginActivity": "sign_in",
+           "DebugActivity": "internal", "DeleteDialog": "in"}
+}

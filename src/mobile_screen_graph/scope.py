@@ -78,22 +78,34 @@ MIN_LINKED_SHARE = 0.3       # the link rule needs the graph to reach this share
 def classify(source: SourceMap, root: Path,
              helper_links: frozenset[tuple[str, str]] = frozenset(),
              app_rules: Sequence[tuple[str, str, str]] = (),
-             unnamed: frozenset[str] = frozenset()) -> SourceMap:
+             unnamed: frozenset[str] = frozenset(),
+             routed: frozenset[tuple[str, str]] = frozenset()) -> SourceMap:
     """Set scope and reason on every screen and path of `source` (in place) and return it.
     `helper_links`: extra "A reaches B through a helper class" pairs for the link rule.
     `app_rules`: the app's reviewed (pattern, scope, why) rules. They come before the rules
     above and stand after them: a screen or path whose name (a path's is "Source ->
     Destination") one of them matches gets its scope, `in` included, whatever the names,
     checks or links say.
-    `unnamed`: the kinds of screen the phone does not name, seen by their words only."""
+    `unnamed`: the kinds of screen the phone does not name, seen by their words only.
+    `routed`: the helper links that go through a helper class (a router), which no path
+    stands for: a screen one opens from an in-scope screen is not ruled out by its paths."""
     rules = _checked(app_rules)
     screens = {s.name: s for s in source.screens}
+    starts = set(source.start.split(",")) - {""}
+    # screens a rule puts in: what they lead to is judged as if they were never out
+    kept = {s.name for s in source.screens if _rule_scope(rules, s.name) is Scope.IN}
     for s in source.screens:
         words = name_words(s.name)
         if _apply(rules, s, s.name):
             continue                            # a reviewed rule has the last word
+        if SIGN_IN_WORDS.search(words) and s.name in starts:
+            # the app opens on it, signed out: it is seen, and where it leads ("Skip",
+            # "Continue as a guest") is judged by the paths' own checks
+            continue
         if SIGN_IN_WORDS.search(words):
-            _out(s, Scope.SIGN_IN, "its name says sign-in or account")
+            _out(s, Scope.SIGN_IN, "its name says sign-in or account: a signed-out user "
+                                   "can open it, but a walk that never signs in goes no "
+                                   "further than it")
         elif INTERNAL_WORDS.search(words):
             _out(s, Scope.INTERNAL, "its name says developer or debug")
         elif SAFETY_WORDS.search(words):
@@ -106,8 +118,8 @@ def classify(source: SourceMap, root: Path,
             _out(p, Scope.SIGN_IN, f"every call site is under a signed-in check: {gates[0]}")
     for p in source.paths:
         _apply(rules, p, f"{p.src} -> {p.dst}")
-    _spread(source, screens)
-    _unlinked(source, screens, helper_links)
+    _spread(source, screens, routed, kept)
+    _unlinked(source, screens, helper_links, kept)
     _unseen(source, screens, unnamed)
     for s in source.screens:                    # the rules stand over what spread from
         _apply(rules, s, s.name)                # other screens, too
@@ -129,6 +141,10 @@ def _checked(app_rules: Sequence[tuple[str, str, str]],
             raise SetupError(f"scope rule {pattern!r}: scope {scope!r} is not one of "
                              f"{', '.join(s.value for s in Scope)}") from None
     return rules
+
+
+def _rule_scope(rules: list[tuple[re.Pattern[str], Scope, str]], name: str) -> Scope | None:
+    return next((scope for pattern, scope, _ in rules if pattern.search(name)), None)
 
 
 def _apply(rules: list[tuple[re.Pattern[str], Scope, str]],
@@ -218,13 +234,17 @@ def _enclosing(lines: list[str], index: int) -> list[tuple[str, bool]]:
     return found
 
 
-def _spread(source: SourceMap, screens: dict[str, SourceScreen]) -> None:
+def _spread(source: SourceMap, screens: dict[str, SourceScreen],
+            helper_links: frozenset[tuple[str, str]] = frozenset(),
+            kept: set[str] | frozenset[str] = frozenset()) -> None:
     """Out-of-scope spreads: paths from or to an out-of-scope screen are out, and a screen
     whose every way in is out of scope is out too. Repeated until nothing changes.
 
     The app's start screen is never ruled out this way: launching the app is a way in that
-    no path stands for, so "every way in is out of scope" is never true of it."""
-    starts = set(source.start.split(",")) - {""}
+    no path stands for, so "every way in is out of scope" is never true of it. Nor is it
+    of a screen an in-scope screen reaches through a helper class (a router), or one a
+    rule put in (`kept`)."""
+    starts = (set(source.start.split(",")) - {""}) | set(kept)
     for _ in range(len(source.screens) + 1):
         changed = False
         for p in source.paths:
@@ -243,6 +263,9 @@ def _spread(source: SourceMap, screens: dict[str, SourceScreen]) -> None:
             ways = ways_in.get(s.name, [])
             if s.scope is not Scope.IN or not ways or s.name in starts:
                 continue
+            if any(dst == s.name and src in screens and screens[src].scope is Scope.IN
+                   for src, dst in helper_links):
+                continue                         # an in-scope screen opens it by a helper
             if all(w.scope is Scope.SIGN_IN for w in ways):
                 _out(s, Scope.SIGN_IN, "every way in needs a signed-in account")
                 changed = True
@@ -254,8 +277,10 @@ def _spread(source: SourceMap, screens: dict[str, SourceScreen]) -> None:
 
 
 def _unlinked(source: SourceMap, screens: dict[str, SourceScreen],
-              helper_links: frozenset[tuple[str, str]]) -> None:
+              helper_links: frozenset[tuple[str, str]],
+              kept: set[str] | frozenset[str] = frozenset()) -> None:
     starts = [n for n in source.start.split(",") if n in screens]
+    roots = starts + sorted(n for n in kept if n in screens and n not in starts)
     in_scope = [s for s in source.screens if s.scope is Scope.IN]
     if not starts or not in_scope:
         source.notes.append("link rule not applied: the app's start screen is not known")
@@ -267,7 +292,7 @@ def _unlinked(source: SourceMap, screens: dict[str, SourceScreen],
     for src, dst in helper_links:
         if screens[src].scope is Scope.IN and screens[dst].scope is Scope.IN:
             out.setdefault(src, set()).add(dst)
-    reached, todo = set(starts), list(starts)
+    reached, todo = set(roots), list(roots)
     while todo:
         for nxt in out.get(todo.pop(), ()):
             if nxt not in reached:

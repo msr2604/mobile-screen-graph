@@ -29,7 +29,8 @@ from mobile_screen_graph.lang import dart
 EXTS = (".dart",)
 WIDGET_ROOTS = {"StatelessWidget", "StatefulWidget", "ConsumerWidget", "ConsumerStatefulWidget",
                 "HookWidget", "HookConsumerWidget", "StatefulHookWidget",
-                "StatefulHookConsumerWidget"}
+                "StatefulHookConsumerWidget", "GetView", "GetWidget", "GetResponsiveView",
+                "GetResponsiveWidget"}
 # folders and files that are not the app's own running code
 _SKIP = re.compile(r"(^|/)(integration_test|test_driver|\.dart_tool)/|"
                    r"\.(g|freezed|gr|mocks)\.dart$")

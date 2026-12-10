@@ -16,11 +16,16 @@ from mobile_screen_graph.code import ClassDef, blank_strings, lines_of, read_cod
 from mobile_screen_graph.lang import parse_classes
 from mobile_screen_graph.scope import name_words
 
+# folders that are never the app's code, wherever they are
 SKIP_DIRS = re.compile(
-    r"(^|/)(build|\.git|\.gradle|Pods|Carthage|node_modules|DerivedData|test|tests|Tests|"
+    r"(^|/)(\.git|\.gradle|Pods|Carthage|node_modules|DerivedData|Tests|__tests__|"
     r"androidTest|testShared|UITests|[^/]*Tests|[^/]*UITests|[a-z]+Test|Preview Content|"
-    r"fastlane|"
-    r"scripts|docs)(/|$)")
+    r"fastlane)(/|$)")
+# folders that are tooling, tests or build output near the top of a repository ("docs/",
+# "app/build/", "src/test/"), but a feature of the app inside its code ("lib/docs/",
+# "lib/features/test/", "src/screens/scripts/")
+TOOLING = frozenset({"build", "test", "tests", "scripts", "docs"})
+CODE_ROOTS = frozenset({"lib", "src", "Sources", "app"})
 # where a Java or Kotlin package starts: below it, a folder is part of the app's own
 # package names, so "docs" or "test" there is the app's code, not a folder to skip
 _PACKAGE_ROOT = re.compile(r"(^|/)(java|kotlin)/")
@@ -38,7 +43,10 @@ def other_target(relative: str) -> str:
     """The top folder of `relative` (a path from the source root) when its name says it
     holds another target (`OTHER_TARGET`), else ""."""
     top, below, _ = relative.partition("/")
-    return top if below and OTHER_TARGET.search(name_words(top)) else ""
+    words = name_words(top)
+    if words in {"extensions", "widgets"}:   # Swift extensions, UI widgets: the app's code
+        return ""
+    return top if below and OTHER_TARGET.search(words) else ""
 
 
 def skipped(relative: str) -> bool:
@@ -46,8 +54,24 @@ def skipped(relative: str) -> bool:
     build output, tests, tooling, another target. Only the folders above the package count:
     the package `com.acme.docs` is code."""
     found = _PACKAGE_ROOT.search(relative)
-    return (SKIP_DIRS.search(relative[:found.end()] if found else relative) is not None
+    above = relative[:found.end()] if found else relative
+    return (SKIP_DIRS.search(above) is not None or _tooling(above.split("/")[:-1])
             or other_target(relative) != "")
+
+
+def _tooling(folders: list[str]) -> bool:
+    """A `TOOLING` folder that is not inside the app's code: at the top, in a module
+    ("app/build"), or right inside a code root ("src/test", Android's unit tests). One
+    deeper inside a code root ("lib/docs", "lib/features/test") is a feature of the app."""
+    for i, name in enumerate(folders):
+        if name not in TOOLING:
+            continue
+        inside = [j for j in range(i) if folders[j] in CODE_ROOTS]
+        if not inside or (folders[inside[-1]] in {"src", "app"} and inside[-1] == i - 1):
+            return True
+        if name == "build" and any(f == "build" for f in folders[:i]):
+            return True
+    return False
 
 
 _DECLARATION = re.compile(r"(.*\s)?(class|struct|interface|protocol|extension|object)\s")
@@ -168,14 +192,15 @@ _IDENT = re.compile(r"\b[A-Z]\w+\b")
 
 
 def helper_links(root: Path, exts: Iterable[str], screen_files: dict[str, str],
-                 hops: int = 2) -> set[tuple[str, str]]:
+                 hops: int = 2, direct: bool = True) -> set[tuple[str, str]]:
     """(screen A, screen B) where A's file reaches B through up to `hops` classes that are
     not screens (an adapter, a router, an enum of tabs).
 
     Apps often open a screen from a helper rather than from the screen's own code, so the
     direct references alone make reachable screens look cut off. These links are coarse
     (file level) and are used only to decide whether a screen has a way in, never as paths
-    to cover."""
+    to cover. `direct`: also A's file naming B itself (without it, only the links that go
+    through a helper, which no path stands for)."""
     classes = index_classes(root, exts)
     home = {name: c.file for name, c in classes.items()}
     uses: dict[str, set[str]] = {}
@@ -186,12 +211,12 @@ def helper_links(root: Path, exts: Iterable[str], screen_files: dict[str, str],
     links: set[tuple[str, str]] = set()
     for screen, start in screen_files.items():
         visited, frontier = {start}, {start}
-        for _ in range(hops + 1):
+        for hop in range(hops + 1):
             reached: set[str] = set()
             for rel in frontier:
                 for name in uses.get(rel, ()):
                     if name in screen_files:
-                        if name != screen:
+                        if name != screen and (direct or hop > 0):
                             links.add((screen, name))
                     elif home[name] not in visited:
                         visited.add(home[name])

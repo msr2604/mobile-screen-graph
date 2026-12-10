@@ -41,6 +41,8 @@ _STACK_OF = re.compile(r"(?i)\b\w*(?:stack|path|history)\s*:\s*(?:\[\s*(\w+)\s*\
                        r"Array\s*<\s*(\w+)\s*>)")
 _APPENDED = re.compile(r"(?i)\b\w*(?:path|stack)\s*\.\s*append\s*\(\s*(\w+)\s*\.\s*[a-z_]\w*")
 _PREVIEW = re.compile(r"#Preview\b[^{\n]*\{")
+_PREVIEW_PROVIDER = re.compile(r"(?<![\w.])(?:struct|class|enum)\s+\w+\s*:[^{]*"
+                               r"\bPreviewProvider\b[^{]*\{")
 # a view made in code: `Name(`, `Name {`, or `Name` alone on its line
 _MADE = re.compile(r"(?<![\w.])([A-Z]\w*)\s*[({]|^[ \t]*([A-Z]\w*)[ \t]*$", re.M)
 
@@ -55,6 +57,7 @@ class Body:
     start: int
     end: int
     kind: str = ""                       # struct, class, enum, extension, actor (types)
+    private: bool = False                # `private` / `fileprivate`: seen in its file only
 
 
 @dataclass(slots=True)
@@ -99,6 +102,9 @@ class SwiftCode:
     enums: dict[str, list[str]]                         # enum -> its case names
     route_types: set[str]
     mappings: list[Mapping]
+    # a private view whose name another file declares too, by (file, name as written):
+    # the name it is known by, its file's name before it (`Feed.Row`)
+    local: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def bodies(self, name: str) -> list[Body]:
         """A type's bodies: its declaration and its extensions."""
@@ -121,17 +127,44 @@ def read(root: Path) -> SwiftCode:
     # view: what extensions conform to is merged into each type's supertypes
     classes = swift.merge_extensions(scan.index_classes(root, (".swift",)), extended, declared)
     views = scan.descendants(classes, {"View"})
+    local = _private_views(files, views)
+    for f in files.values():
+        for t in f.types:
+            t.name = local.get((f.rel, t.name), t.name)
+    views |= set(local.values())
     enums = _enums(files)
     route_types = _route_types(files, enums)
     mappings = [m for f in files.values() for m in _mappings(f, enums, route_types)]
-    return SwiftCode(files, views, enums, route_types, mappings)
+    return SwiftCode(files, views, enums, route_types, mappings, local)
+
+
+def _private_views(files: dict[str, SwiftFile], views: set[str]) -> dict[tuple[str, str], str]:
+    """Private views whose name is declared in more than one file: each file's is its own
+    view, named with its file's name before it (`Feed.Row`), so two files' `private struct
+    Row: View` are not read as one."""
+    declared: dict[str, set[str]] = {}
+    for f in files.values():
+        for t in f.types:
+            if t.kind != "extension" and t.name in views:
+                declared.setdefault(t.name, set()).add(f.rel)
+    return {(f.rel, t.name): f"{Path(f.rel).stem}.{t.name}"
+            for f in files.values() for t in f.types
+            if t.private and t.kind != "extension" and len(declared.get(t.name, ())) > 1}
+
+
+def preview_spans(text: str) -> list[tuple[int, int]]:
+    """Where a file's previews are, (start, end): `#Preview { ... }` blocks and types that
+    are a `PreviewProvider`. Xcode shows them; the app never runs them."""
+    found = []
+    for m in [*_PREVIEW.finditer(text), *_PREVIEW_PROVIDER.finditer(text)]:
+        found.append((m.start(), close_of(text, m.end() - 1, "{", "}") + 1))
+    return sorted(found)
 
 
 def _without_previews(text: str) -> str:
-    """`#Preview { ... }` blanked, lines kept: code the app never runs."""
-    for m in reversed(list(_PREVIEW.finditer(text))):
-        end = close_of(text, m.end() - 1, "{", "}") + 1
-        text = text[:m.start()] + re.sub(r"[^\n]", " ", text[m.start():end]) + text[end:]
+    """Previews (`preview_spans`) blanked, lines kept: code the app never runs."""
+    for start, end in reversed(preview_spans(text)):
+        text = text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
     return text
 
 
@@ -144,8 +177,10 @@ def _read_file(rel: str, text: str) -> SwiftFile:
         before = text[max(0, m.start() - 20):m.start()]
         if re.search(r"\b(?:func|var|let|import)\s*$", before):
             continue
+        line = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
         f.types.append(Body(m.group(2), "", rel, m.end() - 1,
-                            close_of(text, m.end() - 1, "{", "}"), m.group(1)))
+                            close_of(text, m.end() - 1, "{", "}"), m.group(1),
+                            re.search(r"\b(?:private|fileprivate)\b", line) is not None))
     for m in _FUNC.finditer(text):
         close = close_of(text, m.end() - 1, "(", ")")
         head = re.match(r"[^{}\n]*\{", text[close + 1:])
@@ -285,6 +320,7 @@ def views_made(code: SwiftCode, f: SwiftFile, start: int, end: int) -> list[tupl
     found = []
     for m in _MADE.finditer(f.code, start, end):
         name, at = (m.group(1), m.start(1)) if m.group(1) else (m.group(2), m.start(2))
+        name = code.local.get((f.rel, name), name)
         if name in code.views and not re.search(
                 r"(?:\b(?:struct|class|enum|extension|protocol|some|any|as\??|is)|->)\s*$",
                 f.code[max(0, at - 20):at]):

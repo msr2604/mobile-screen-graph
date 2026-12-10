@@ -1,0 +1,11 @@
+<manifest package="com.example.notes"><application>
+  <activity android:name=".MainActivity"><intent-filter>
+    <action android:name="android.intent.action.MAIN" />
+    <category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity>
+  <activity android:name=".NoteActivity" />
+  <activity android:name=".SearchActivity" />
+  <activity android:name=".SettingsActivity" />
+  <activity android:name=".AboutActivity" />
+  <activity android:name=".LoginActivity" />
+  <activity android:name=".DebugActivity" />
+</application></manifest>

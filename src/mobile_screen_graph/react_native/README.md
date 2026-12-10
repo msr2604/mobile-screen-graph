@@ -15,9 +15,12 @@ run. One code base serves Android and iOS, so both read the same.
 
 - **Screens** (`routes.py`): a route name tied to the component that draws it. React
   Navigation as elements (`<Stack.Screen name="Home" component={Home} />`,
-  `getComponent`, a child function) and as objects (`createStackNavigator({ Home: Home })`,
-  `screens: {...}`, any `Name: { screen: Component }` table, which an app's own
-  navigation often keeps); react-native-navigation's `Navigation.registerComponent`; and an
+  `getComponent`, a child function, `const { Navigator, Screen } = create...Navigator()`)
+  and as objects (`createStackNavigator({ Home: Home })`, the static
+  `create...Navigator({ screens: { Home, Details }, groups })`, and a
+  `Name: { screen: Component }` table whose component is the app's own code, which an
+  app's own navigation often keeps; never one in a TypeScript type or in a navigation
+  call's arguments); react-native-navigation's `Navigation.registerComponent`; and an
   app's own `switch` over route names (`case 'Home': return <Home />`), counted only when
   some code opens that name. A route name is a string or a constant set once to one
   (`HOME`, `Routes.Home`, an enum member).
@@ -27,7 +30,8 @@ run. One code base serves Android and iOS, so both read the same.
   a package is not.
 - **Paths**: a call in the code a screen runs (its component, the components it draws,
   the hooks and helpers it calls, other screens left out) that hands a route name on:
-  `navigation.navigate('X')`, `push`, `replace`, `jumpTo`, an app's own `go('X')`, or an
+  `navigation.navigate('X')`, `push`, `replace`, `go` and `reset` (bare, or on something
+  navigation-like: `navigation`, `router`, `useNavigation()`; not `list.push`), `jumpTo`, an app's own `go('X')`, or an
   action or parameter (`dispatch({ type: 'NAV_GO', routeName: 'X' })`, `{ screen: 'X' }`,
   `routes: [{ name: 'X' }]`, react-native-navigation's `component: { name: 'X' }`). A
   navigator drawn inside a screen opens its screens from that one (every tab or drawer

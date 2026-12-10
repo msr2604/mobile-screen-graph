@@ -71,10 +71,15 @@ def analyze(app: AppLike, platform: str, root: Path, commit: str = "") -> Source
                        commit=commit, start=start, screens=screens, paths=paths,
                        notes=notes)
     exts = tuple(dict.fromkeys(e for r in readers for e in r.code_exts))
-    links = scan.helper_links(code_root, exts, {s.name: s.file for s in screens})
+    files = {s.name: s.file for s in screens}
+    links = scan.helper_links(code_root, exts, files)
+    # one helper between (a router that names the screen): two hops, at file level, link
+    # screens that only share some class, which is no way in past a sign-in check
+    routed = scan.helper_links(code_root, exts, files, hops=1, direct=False)
     rules = [(r.pattern, r.scope, r.why) for r in app.scope_rule]
     unnamed = frozenset().union(*(r.unnamed_kinds for r in readers))
-    return scope.classify(source, code_root, frozenset(links), rules, unnamed)
+    return scope.classify(source, code_root, frozenset(links), rules, unnamed,
+                          routed=frozenset(routed))
 
 
 def _other_targets(framework: Framework, platform: Platform, root: Path) -> list[str]:

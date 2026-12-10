@@ -92,7 +92,8 @@ class ReactNativeReader:
             opened = nav.screens if nav.tabs else [first]
             holders = [s for s, pieces in self._runs.items()
                        if any(rel == nav.rel and start <= nav.at <= end
-                              for rel, start, end in pieces)]
+                              for rel, start, end in pieces)] or ([nav.parent] if nav.parent
+                                                                  else [])
             if not holders:
                 tops.append(nav)
             site = (f"{nav.rel}:{code.files[nav.rel].line(max(nav.at, 0))}"

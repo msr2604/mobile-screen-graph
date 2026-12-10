@@ -60,9 +60,12 @@ _TYPED_GO = re.compile(r"\s*\.\s*(go|push|pushReplacement|replace)\s*(?:<[^<>()]
 _APP = re.compile(r"(?<![\w.])(?:MaterialApp|CupertinoApp|WidgetsApp|GetMaterialApp|"
                   r"GetCupertinoApp)(?:\s*\.\s*router)?\s*\(")
 _ALIAS = re.compile(r"\bconst\s+(?:\w+\s+)?(\w+)\s*=\s*([A-Za-z_][\w.]*)\s*;")
+_ENUM = re.compile(r"\benum\s+(\w+)[^{;]*\{")
+_ENUM_VALUE = re.compile(r"(?<![\w$.])(\w+)\s*\(\s*(['\"])([^'\"$\\\n]*)\2\s*\)")
+_STRING_FIELD = re.compile(r"\bfinal\s+String\s+(\w+)\s*;")
+UNKNOWN = "\0"                # a part of a path written at run time (`'/user/$id'`)
 _PAGE_ROUTE = re.compile(r"(?<![\w.])(\w*PageRoute\w*|PageRouteBuilder)\s*(?:<[^<>()]*>)?\s*\(")
 _ROUTE_TABLE = re.compile(r"\broutes\s*:\s*(?:<[^<>{}]*>\s*)?\{")
-_HOME = re.compile(r"\bhome\s*:")
 _GO_ROUTER = re.compile(r"(?<![\w.])GoRouter\s*\(")
 _NAVIGATES = re.compile(r"(?:\bGet\s*\.\s*(to|toNamed|off|offNamed|offAll|offAllNamed)|"
                         r"\.\s*(push|pushReplacement|replace|go|goNamed|pushNamed|"
@@ -72,7 +75,8 @@ _NAVIGATES = re.compile(r"(?:\bGet\s*\.\s*(to|toNamed|off|offNamed|offAll|offAll
                         r"navigatePath))\s*(?:<[^<>()]*>)?\s*\(")
 _WRAPPER_ARGS = re.compile(r"^\s*(child|body|builder|home)\s*:")
 _DOTTED = re.compile(r"[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*")
-_CONST = re.compile(r"\bconst\s+(?:String\s+)?(\w+)\s*=\s*(['\"])([^'\"$\\\n]*)\2\s*;")
+_CONST = re.compile(r"\b(?:const|static\s+final)\s+(?:String\s+)?(\w+)\s*=\s*(['\"])"
+                    r"([^'\"$\\\n]*)\2\s*;")
 _RETURN = re.compile(r"\breturn\b|=>")
 _LITERAL = re.compile(r"(['\"])((?:[^'\"\\\n]|\\.)*)\1")
 _DIALOGS = re.compile(r"\b(showDialog|showModalBottomSheet|showCupertinoModalPopup|"
@@ -111,18 +115,42 @@ def args(masked: str, open_at: int) -> list[tuple[int, int]]:
     """The top-level arguments of the call whose `(` is at `open_at`, as (start, end)."""
     close = close_of(masked, open_at, "(", ")")
     found, depth, start = [], 0, open_at + 1
-    for i in range(open_at + 1, close):
+    i = open_at + 1
+    while i < close:
         ch = masked[i]
-        if ch in "([{" or (ch == "<" and masked[i + 1:i + 2].isalpha()):
+        if ch == "<" and open_at < (shut := generic_end(masked, i)) < close:
+            i = shut                    # `Map<String, int>`: its comma splits nothing
+        elif ch in "([{":
             depth += 1
-        elif ch in ")]}" or (ch == ">" and depth and masked[i - 1] not in "=-"):
+        elif ch in ")]}":
             depth -= 1
         elif ch == "," and depth == 0:
             found.append((start, i))
             start = i + 1
+        i += 1
     if masked[start:close].strip():
         found.append((start, close))
     return found
+
+
+def generic_end(masked: str, at: int) -> int:
+    """Where the type arguments opening with the `<` at `at` close (`List<Map<K, V>>`):
+    the index of their `>`, or -1 when this `<` is a comparison (`n < 3`), as types hold
+    only names, commas, dots, `?` and brackets of their own."""
+    if not re.match(r"<\s*[A-Za-z_$]", masked[at:at + 64]):
+        return -1
+    depth = 0
+    for i in range(at, min(len(masked), at + 300)):
+        ch = masked[i]
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+            if depth == 0:
+                return i
+        elif not (ch.isalnum() or ch in "_$ \t\n,.?[]"):
+            return -1
+    return -1
 
 
 def named(masked: str, spans: list[tuple[int, int]]) -> dict[str, tuple[int, int]]:
@@ -219,9 +247,10 @@ class Reader:
                 nest.append((close_of(f.masked, open_at, "(", ")"), route.path))
             for m in _ROUTE_TABLE.finditer(f.masked):
                 self._route_table(rel, m.end() - 1)
-            for m in _HOME.finditer(f.masked):
-                end = _value_end(f.masked, m.end())
-                self.found.start += self._add(self._builder(rel, (m.end(), end)))
+            for m in _APP.finditer(f.masked):            # the app's own `home:` only
+                home = named(f.masked, args(f.masked, m.end() - 1)).get("home")
+                if home:
+                    self.found.start += self._add(self._builder(rel, home))
 
     def _go_route(self, rel: str, kind: str, typed: str, open_at: int, parent: str | None,
                   top: bool = False) -> Route:
@@ -500,15 +529,15 @@ class Reader:
         constant that names another (`INITIAL = Routes.HOME`) is followed."""
         value = re.sub(r"^const\s+", "", value.strip())
         if value[:1] in "'\"":
-            return self._by_literal(self._literal(value), _unquote(value), by_name)
+            return self._by_literal(self._literal(value, loose=True), _unquote(value), by_name)
         head = _DOTTED.match(value)
         if not head:
             return []
         last = _last(head.group(0))
         receiver = head.group(0).replace(" ", "").split(".")[-2] if "." in head.group(0) else ""
-        found = self._by_ident([last])
-        if not found and last in self.found.consts:
-            found = self._by_literal(self.found.consts[last], self.found.consts[last], by_name)
+        path = self._literal(value) if head.end() == len(value) else None
+        found = self._by_literal(path, path, by_name) if path is not None else []
+        found = found or self._by_ident([last])
         if not found:
             for piece in self.code.function(rel, last, receiver):
                 found += self._by_body(piece)
@@ -539,24 +568,33 @@ class Reader:
             hits = [r for r in self.found.table if name and r.name == name]
             if hits or path is None:
                 return [s for r in hits for s in r.screens]
-        return [s for r in self.found.table if r.path is not None and _same_path(r.path, path)
-                for s in r.screens]
+        scored = [(score, r) for r in self.found.table if r.path is not None
+                  and (score := _path_match(r.path, path)) is not None]
+        best = min((score for score, _ in scored), default=0)
+        return [s for score, r in scored if score == best for s in r.screens]
 
-    def _literal(self, written: str) -> str | None:
+    def _const(self, dotted: str) -> str | None:
+        """The string a constant names (`kHome`, `Routes.home`, `HomePage.routeName`,
+        `AppRoute.home.path` of an enum); None when it is not one, or not one value."""
+        return const_value(self.found.consts, dotted)
+
+    def _literal(self, written: str, loose: bool = False) -> str | None:
         """A path as written (a string, a constant, `'${A.B}/:id'`), read through the app's
-        constants; None when part of it cannot be read."""
+        constants; None when part of it cannot be read. `loose`: a part that cannot be read
+        (`'/user/$id'`) is kept as UNKNOWN, which only a `:param` of a route matches."""
         written = written.strip()
         if not written:
             return None
         if written[:1] not in "'\"":
-            return self.found.consts.get(_last(written)) if _DOTTED.fullmatch(written) else None
+            return self._const(written) if _DOTTED.fullmatch(written) else None
         out = ""
         for piece in re.split(r"(\$\{[^}]*\}|\$\w+)", _unquote(written)):
             if piece.startswith("$"):
-                value = self.found.consts.get(_last(piece.strip("${}")))
-                if value is None:
+                inner = piece.strip("${}").strip()
+                value = self._const(inner) if _DOTTED.fullmatch(inner) else None
+                if value is None and not loose:
                     return None
-                out += value
+                out += UNKNOWN if value is None else value
             else:
                 out += piece
         return out
@@ -627,12 +665,65 @@ class Reader:
 
 
 def _constants(code: Code) -> dict[str, str]:
-    """`const NAME = 'value'` across the app, for names declared once."""
+    """The app's string constants: `const NAME = 'value'` (and `static final`) by its name
+    when that name holds one value across the app, and by `Owner.NAME` when it is declared
+    in a class (`HomePage.routeName`); an enum's values that each hand one string to its
+    one `final String` field, as `Enum.value.field` (`AppRoute.home.path`). A constant
+    that names another (`static const HOME = _Paths.HOME;`) holds what that one holds."""
     seen: dict[str, set[str]] = {}
+    links: dict[str, set[str]] = {}
     for f in code.files.values():
-        for m in _CONST.finditer(f.text):
-            seen.setdefault(m.group(1), set()).add(m.group(3))
-    return {name: next(iter(values)) for name, values in seen.items() if len(values) == 1}
+        owners = [(s.start, s.end, s.name) for s in dart.class_bodies(f.text)]
+        owners += _enum_bodies(f.masked)
+        for found, rx, group in ((seen, _CONST, 3), (links, _ALIAS, 2)):
+            for m in rx.finditer(f.masked if rx is _ALIAS else f.text):
+                value = m.group(group).replace(" ", "")
+                found.setdefault(m.group(1), set()).add(value)
+                for start, end, owner in owners:
+                    if start < m.start() < end:
+                        found.setdefault(f"{owner}.{m.group(1)}", set()).add(value)
+        for start, end, owner in _enum_bodies(f.masked):
+            _enum_strings(f.text, f.masked, (start, end), owner, seen)
+    consts = {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+    for _ in range(3):                    # constants naming constants, three deep
+        for key, targets in links.items():
+            if key not in consts and key not in seen and len(targets) == 1:
+                value = const_value(consts, next(iter(targets)))
+                if value is not None:
+                    consts[key] = value
+    return consts
+
+
+def _enum_bodies(masked: str) -> list[tuple[int, int, str]]:
+    """Each enum of a file: where its body is, and its name."""
+    return [(m.end() - 1, close_of(masked, m.end() - 1, "{", "}"), m.group(1))
+            for m in _ENUM.finditer(masked)]
+
+
+def _enum_strings(text: str, masked: str, body: tuple[int, int], owner: str,
+                  seen: dict[str, set[str]]) -> None:
+    """An enum's values that hand a string to its one `final String` field: noted in
+    `seen` as `Enum.value.field`."""
+    start, end = body
+    fields = _STRING_FIELD.findall(masked, start, end)
+    stop = masked.find(";", start, end)
+    if len(fields) != 1:
+        return
+    for m in _ENUM_VALUE.finditer(text, start + 1, end if stop < 0 else stop):
+        seen.setdefault(f"{owner}.{m.group(1)}.{fields[0]}", set()).add(m.group(3))
+
+
+def const_value(consts: dict[str, str], dotted: str) -> str | None:
+    """The string the constant `dotted` names in `consts` (see `_constants`): by its whole
+    name, then by its owner and name; by its name alone only when no class is named
+    (`kHome`, or `c.kHome` through an import's prefix)."""
+    parts = dotted.replace(" ", "").split(".")
+    for size in (3, 2):
+        if len(parts) >= size and ".".join(parts[-size:]) in consts:
+            return consts[".".join(parts[-size:])]
+    if len(parts) == 1 or not parts[-2][:1].isupper():
+        return consts.get(parts[-1])
+    return None
 
 
 def _aliases(code: Code) -> dict[str, str]:
@@ -679,11 +770,6 @@ def _expression_end(masked: str, at: int, limit: int) -> int:
         elif ch in ";," and depth == 0:
             return i
     return limit
-
-
-def _value_end(masked: str, at: int) -> int:
-    """Where a named argument's value that starts at `at` ends."""
-    return _expression_end(masked, at, len(masked))
 
 
 def _entries(masked: str, brace: int, close: int) -> list[tuple[int, int]]:
@@ -763,10 +849,18 @@ def _join(parent: str | None, child: str | None) -> str | None:
     return parent.rstrip("/") + "/" + child
 
 
-def _same_path(route: str, path: str) -> bool:
-    """Is `path` (from a navigation call) the route's path? `:id` in the route matches
-    anything; the query and a trailing slash do not count."""
+def _path_match(route: str, path: str) -> int | None:
+    """Does `path` (from a navigation call) open the route's path? None when not, else how
+    many of the route's `:params` it fills, so the route that matches with the fewest wins
+    (`/user/new` opens a `/user/new` route over `/user/:id`). A `:param` matches anything;
+    a part written at run time (UNKNOWN) matches only a `:param`. The query and a trailing
+    slash do not count."""
     def parts(p: str) -> list[str]:
         return [x for x in p.split("?", maxsplit=1)[0].split("/") if x]
     a, b = parts(route), parts(path)
-    return len(a) == len(b) and all(x.startswith(":") or x == y for x, y in zip(a, b, strict=True))
+    if len(a) != len(b):
+        return None
+    if all(x.startswith(":") or (x == y and UNKNOWN not in y)
+           for x, y in zip(a, b, strict=True)):
+        return sum(x.startswith(":") for x in a)
+    return None

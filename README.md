@@ -26,6 +26,10 @@ pip install mobile-screen-graph
 screen-graph wikimedia/apps-android-wikipedia
 ```
 
+This page describes the code on `main`; `pip` installs the newest release, which can be a
+little behind (see the [CHANGELOG](https://github.com/msr2604/mobile-screen-graph/blob/main/CHANGELOG.md)).
+Reading a git address needs git; a folder on disk needs nothing but Python.
+
 It clones the Wikipedia Android app from GitHub and prints:
 
 ```text
@@ -88,7 +92,9 @@ Each path also says:
 A label it cannot tell is left empty, never guessed.
 
 **Scope** says whether a signed-out user can get there. Out of scope are screens that
-need an account (`sign_in`), developer screens (`internal`), screens no code opens
+need an account, and the sign-in screens themselves (`sign_in`: a signed-out user can open
+one, but a walk that never signs in goes no further; the app's start screen is never put
+out this way), developer screens (`internal`), screens no code opens
 (`unlinked`), screens behind paying or publishing (`safety`), and screens a tester
 watching the phone cannot tell apart (`unseen`). Each comes with the reason.
 
@@ -115,10 +121,17 @@ attributes, so your own app records work as they are.
 
 ## Good to know
 
-- It reads code with patterns, not a compiler. It is fast (seconds for a large app) and
-  honest about its limits: anything it could not follow is listed in the notes, never
-  guessed.
-- Without `--platform`, a folder with no Android app but an Xcode project is read as iOS.
+- It reads code with patterns, not a compiler. It is fast (seconds for a large app), and
+  it can be wrong: code written in a way its patterns do not know is missed or misread,
+  and not every such case is noted. Small hand-counted apps for each platform
+  (`tests/labelled/`) check it against a person's count.
+- Without `--platform`, a folder with no Android app but an Xcode project (there, or above
+  `--subdir`) is read as iOS. Without `--framework`, a folder whose `pubspec.yaml` uses
+  Flutter, or whose `package.json` needs `react-native` or `expo`, is read as that, and it
+  says so.
+- Folders named `docs`, `scripts`, `test`, `tests` or `build` are left out near the top of
+  the repository (`docs/`, `app/build/`, `src/test/`), not inside the app's code
+  (`lib/features/test/` is read).
 - Exit codes: 0 when screens were found, 1 when none were (it says what to check), 2 when
   the source, an option or an output file is wrong.
 - A git address is cloned once and read as it was then; the summary says which commit.

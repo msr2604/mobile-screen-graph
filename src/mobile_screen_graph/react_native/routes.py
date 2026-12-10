@@ -5,9 +5,13 @@ A screen is a route name tied to the component that draws it, in any of these ta
 - React Navigation, written as elements: `<Stack.Screen name="Home" component={Home} />`
   (`getComponent={() => require('./Home').default}`, or a child `{() => <Home />}`), in a
   `<Stack.Navigator initialRouteName="Home">`.
-- React Navigation, written as objects: `createStackNavigator({ Home: HomeScreen })`, a
-  `screens: { ... }` config, and any `Name: { screen: Component }` table (an app's own
-  navigation keeps its screens in one too).
+- React Navigation, written as objects: `createStackNavigator({ Home: HomeScreen })`, the
+  static config `createNativeStackNavigator({ initialRouteName, screens: { Home, Details:
+  { screen: DetailsScreen } }, groups })`, and an app's own `Name: { screen: Component }`
+  table whose component is the app's code. Not one written in a TypeScript type or handed
+  to a navigation call (`navigate('Root', { screen: 'Feed' })` opens Feed, see below).
+- React Navigation's parts taken apart: `const { Navigator, Screen } =
+  createNativeStackNavigator()`, then `<Navigator><Screen name="Home" ... /></Navigator>`.
 - react-native-navigation: `Navigation.registerComponent('Home', () => Home)`.
 - An app's own `switch` over a route name (`case 'Home': return <Home />`), counted only
   when the code opens that name somewhere: a `case` alone says nothing.
@@ -16,7 +20,10 @@ A route name is written out, or a constant (`'Home'`, `HOME`, `Routes.Home`) tha
 sets once to a string. A call opens a screen when it hands a route name to a navigation
 call (`navigation.navigate('Home')`, `push`, `replace`, `jumpTo`, an app's own `go`...) or
 puts it in an action or parameter (`{ routeName: 'Home' }`, `{ screen: 'Home' }`,
-`routes: [{ name: 'Home' }]`).
+`routes: [{ name: 'Home' }]`). `push`, `replace`, `go` and `reset` count only when called
+bare or on something of navigation's (`navigation`, `props.navigation`, `useNavigation()`,
+`router`, `StackActions`...): `list.push('Feed')` and `text.replace('Details', '')` open
+nothing.
 
 A navigator drawn inside a screen opens its screens from that one: all of them for tabs
 and drawers, its first one for a stack. Code around the app's top navigator (a side menu,
@@ -25,6 +32,7 @@ a header drawn for every screen) opens its screens from the start screen.
 
 import bisect
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from mobile_screen_graph.code import close_of, string_end
@@ -34,13 +42,20 @@ from mobile_screen_graph.react_native.modules import Code, Key, Piece
 
 _ARG = (r"(?:(?P<q>['\"`])(?P<lit>[^'\"`\n$]+)(?P=q)|"
         r"(?P<ref>[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?))")
-_JSX_SCREEN = re.compile(r"<\s*([\w$]+)\.Screen\b")
 _JSX_NAME = re.compile(rf"\bname\s*=\s*\{{?\s*{_ARG}")
 _JSX_COMPONENT = re.compile(r"\b(?:component|getComponent)\s*=\s*\{")
 _SCREEN_ENTRY = re.compile(r"(?:^|[{,\s])(['\"]?)([\w$]+)\1\s*:\s*\{\s*screen\s*:\s*(?!['\"`])")
 _CREATE = re.compile(r"\bcreate(\w*)Navigator\s*\(\s*\{")
 _CREATE_VAR = re.compile(r"\b([\w$]+)\s*=\s*create(\w*)Navigator\s*(?:<[^<>()]*>)?\s*\(")
-_SCREENS_KEY = re.compile(r"\bscreens\s*:\s*\{")
+# `const { Navigator, Screen: S } = createNativeStackNavigator()`: its parts taken apart
+_CREATE_PARTS = re.compile(r"\b(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*create(\w*)Navigator\s*"
+                           r"(?:<[^<>()]*>)?\s*\(")
+# a navigator config's own options, not screens (`createStackNavigator(routes)` in v4)
+_CONFIG_KEYS = frozenset({
+    "initialRouteName", "initialRouteParams", "screenOptions", "screenListeners",
+    "navigationOptions", "defaultNavigationOptions", "headerMode", "mode", "backBehavior",
+    "tabBarOptions", "contentOptions", "tabBar", "drawerContent", "layout", "screenLayout",
+    "id", "groups", "screens", "order", "paths", "lazy", "detachInactiveScreens"})
 _REGISTER = re.compile(rf"\bNavigation\s*\.\s*registerComponent\w*\s*\(\s*{_ARG}\s*,")
 _SET_ROOT = re.compile(r"\bNavigation\s*\.\s*setRoot\s*\(")
 _CASE = re.compile(rf"\bcase\s+{_ARG}\s*:")
@@ -48,17 +63,19 @@ _CASE_END = re.compile(r"\bcase\b|\bdefault\s*:")
 _DRAWN = re.compile(r"<\s*([A-Z][\w$]*)|\breturn\s+([A-Z][\w$]*)\b|"
                     r"\bcomponent\s*[:=]\s*\{?\s*([A-Z][\w$]*)")
 _INITIAL = re.compile(rf"\binitialRouteName\s*[:=]\s*\{{?\s*{_ARG}")
+_VALUE = re.compile(rf"\{{?\s*{_ARG}")
 _REQUIRE = re.compile(r"\b(?:require|import)\s*\(\s*(['\"])([^'\"\n]+)\1\s*\)"
                       r"(?:\s*\.\s*([\w$]+))?")
 # a call that hands on a route name, and the names that say "navigation" on their own
 _CALL = re.compile(rf"(?<![\w$])(?:([\w$]+)\s*\??\.\s*)?(navigate|push|replace|jumpTo|popTo|"
                    rf"navigateTo|goTo|go|reset|navigateDeprecated)\s*\(\s*(?:{_ARG})?")
 _NAV_CALLS = {"navigate", "navigateTo", "goTo", "jumpTo", "popTo", "navigateDeprecated"}
-_NAV_RECEIVER = re.compile(r"(?i)nav|router")
+_ALL_CALLS = _NAV_CALLS | {"push", "replace", "go", "reset", "dispatch", "dismissTo"}
+_NAV_RECEIVER = re.compile(r"(?i:nav|router)|Actions\b")
 _PARAM = re.compile(rf"\b(?:routeName|screen)\s*[:=]\s*\{{?\s*{_ARG}")
 _NAME = re.compile(rf"\bname\s*:\s*{_ARG}")
-_NAME_CONTEXT = re.compile(r"(?:\broutes\s*:\s*\[|\bcomponent\s*:|\b(?:navigate|push|replace)"
-                           r"\s*\()\s*\{[^{}]*$")
+_NAME_CONTEXT = re.compile(r"(?:\broutes\s*:\s*\[|\bcomponent\s*:|\b(?P<call>navigate|push|"
+                           r"replace)\s*\()\s*\{[^{}]*$")
 # the name of the state the app starts in: `DEFAULT_ROUTE`, `defaultState`, `initialState`
 _DEFAULT_STATE = re.compile(r"(?i)(?:default|initial).*(?:route|state)|(?:route|state).*"
                             r"(?:default|initial)")
@@ -76,6 +93,7 @@ class Navigator:
     tabs: bool                         # a tab bar or a drawer: every screen is one tap away
     screens: list[str] = field(default_factory=list)
     initial: str = ""
+    parent: str = ""                   # the screen whose value it is, written in place
 
 
 @dataclass(slots=True)
@@ -154,8 +172,11 @@ class Reader:
         f = self.code.files[rel]
         if self.skip_jsx(rel):
             return
-        blocks = _navigator_blocks(f.masked)
-        for m in _JSX_SCREEN.finditer(f.masked):
+        navs, parts, tabs = _parts(f.masked)
+        blocks = _navigator_blocks(f.masked, navs)
+        for m in re.finditer(rf"<\s*(?:{_tag('Screen', parts)})(?![\w$])", f.masked):
+            var = m.group(1) or parts[m.group(2)]
+            written = f"{m.group(1)}.Screen" if m.group(1) else m.group(2)
             tag_end = _tag_end(f.masked, m.end())
             attrs = (m.end(), tag_end)
             named = _JSX_NAME.search(f.text, *attrs)
@@ -167,53 +188,93 @@ class Reader:
                 start = comp.end() - 1
                 where = (start, close_of(f.masked, start, "{", "}"))
             elif f.masked[tag_end - 1] != "/":
-                close = f.masked.find(f"</{m.group(1)}.Screen", tag_end)
+                close = f.masked.find(f"</{written}", tag_end)
                 where = (tag_end, close if close >= 0 else tag_end)
             else:
                 where = (tag_end, tag_end)
-            block = _block_of(blocks, m.group(1), m.start())
+            block = _block_of(blocks, var, m.start())
             nav = navigator(self.found, rel, block[0] if block else m.start(),
-                             m.group(1) in self.tab_vars)
+                             var in self.tab_vars or var in tabs)
             if block is not None and not nav.initial:
                 head = _INITIAL.search(f.text, block[1], _tag_end(f.masked, block[1]))
                 nav.initial = (self.value(head) or "") if head else ""
             self._add(nav, name, rel, m.start(), where)
 
     def _objects(self, rel: str) -> None:
+        """Navigators written as objects: `create...Navigator({...})` configs first, in
+        the order they list their screens, then an app's own `Name: { screen: X }`
+        tables."""
         f = self.code.files[rel]
+        made = [(m, *self._config(rel, m)) for m in _CREATE.finditer(f.masked)]
+        for m, nav, tables in made:
+            for table in tables:
+                for key, start, end in _entries(f.text, f.masked, table):
+                    where = _screen_value(f.text, f.masked, start, end)
+                    if where is None or (table == m.end() - 1 and key in _CONFIG_KEYS):
+                        continue
+                    inner = [n for c, n, _ in made if where[0] <= c.start() < where[1]]
+                    for n in inner:                     # `Tabs: createBottomTabNavigator(...)`
+                        n.parent = n.parent or key
+                    self._add(nav, key, rel, start, where, inline=bool(inner))
+        types = js.type_spans(f.masked)
         for m in _SCREEN_ENTRY.finditer(f.text):
-            if f.in_string(m.start(2)):
-                continue
-            table = _enclosing(f.masked, m.start(2))
-            created = _CREATE.search(f.masked, max(0, table - 60), table + 1)
-            tabs = bool(created and created.end() == table + 1 and _TABS.search(created.group(1)))
-            nav = navigator(self.found, rel, table, tabs)
-            self._initial(nav, rel, table)
-            self._add(nav, m.group(2), rel, m.start(2), (m.end(), _value_end(f.masked, m.end())))
-        for m in _CREATE.finditer(f.masked):
-            table = argument = m.end() - 1
-            inner = _SCREENS_KEY.search(f.masked, table, close_of(f.masked, table, "{", "}"))
-            if inner and _enclosing(f.masked, inner.start()) == table:
-                table = inner.end() - 1
-            nav = navigator(self.found, rel, table, bool(_TABS.search(m.group(1))))
-            self._initial(nav, rel, argument)
-            for key, start, end in _entries(f.text, f.masked, table):
-                if not f.masked[start:end].lstrip().startswith("{"):
-                    self._add(nav, key, rel, start, (start, end))
+            at = m.start(2)
+            if f.in_string(at) or any(a <= at < b for a, b in types) or any(
+                    _called(f.masked, i) in _ALL_CALLS for i in _openers(f.masked, at)):
+                continue                          # a type, or a nested navigate's params
+            where = (m.end(), _value_end(f.masked, m.end()))
+            if not self._components(rel, *where):
+                continue                          # not a component of the app's
+            table = _enclosing(f.masked, at)
+            nav = navigator(self.found, rel, table, False)
+            before = f.masked[:table].rstrip()
+            if not nav.initial and before.endswith("("):    # `StackNavigator(routes, {...})`
+                nav.initial = self._initial(rel, len(before) - 1)
+            self._add(nav, m.group(2), rel, at, where)
 
-    def _initial(self, nav: Navigator, rel: str, brace: int) -> None:
-        """The `initialRouteName` of a navigator whose table (opening at `brace`) is handed
-        to a call: `create...Navigator(routes, { initialRouteName })`."""
+    def _config(self, rel: str, m: re.Match[str]) -> tuple[Navigator, list[int]]:
+        """The navigator a `create...Navigator({...})` call makes and the `{` of each table
+        listing its screens: the config's `screens` and each of its `groups`' `screens`,
+        else (React Navigation 4 and older) the argument itself."""
         f = self.code.files[rel]
-        before = f.masked[:brace].rstrip()
-        if nav.initial or not before.endswith("("):
-            return
-        call = len(before) - 1
-        head = _INITIAL.search(f.text, call, close_of(f.masked, call, "(", ")"))
-        nav.initial = (self.value(head) or "") if head else ""
+        argument = m.end() - 1
+        entries = _entries(f.text, f.masked, argument)
+        tables = [b for k, s, e in entries if k == "screens"
+                  for b in [_brace(f.masked, s, e)] if b >= 0]
+        for group in (b for k, s, e in entries if k == "groups"
+                      for b in [_brace(f.masked, s, e)] if b >= 0):
+            for _, s, e in _entries(f.text, f.masked, group):
+                brace = _brace(f.masked, s, e)
+                tables += [b for k, s2, e2 in (_entries(f.text, f.masked, brace)
+                                               if brace >= 0 else [])
+                           if k == "screens" for b in [_brace(f.masked, s2, e2)] if b >= 0]
+        tables = tables or [argument]
+        nav = navigator(self.found, rel, tables[0], bool(_TABS.search(m.group(1))))
+        nav.initial = nav.initial or self._initial(rel, f.masked.rfind("(", 0, argument))
+        return nav, tables
 
-    def _add(self, nav: Navigator, name: str, rel: str, at: int, where: tuple[int, int]) -> None:
-        keys = self._components(rel, *where)
+    def _initial(self, rel: str, paren: int) -> str:
+        """The `initialRouteName` a navigator call (its `(` at `paren`) is handed in one of
+        its own object arguments: `create...Navigator({ initialRouteName, screens })` or
+        `createStackNavigator(routes, { initialRouteName })`. One inside a navigator
+        nested in it is that one's."""
+        f = self.code.files[rel]
+        end = close_of(f.masked, paren, "(", ")")
+        at = paren + 1
+        while at < end:
+            stop = _value_end(f.masked, at)
+            brace = _brace(f.masked, at, stop)
+            for key, start, _ in _entries(f.text, f.masked, brace) if brace >= 0 else []:
+                head = _VALUE.match(f.text, start) if key == "initialRouteName" else None
+                name = self.value(head) if head else None
+                if name:
+                    return name
+            at = stop + 1
+        return ""
+
+    def _add(self, nav: Navigator, name: str, rel: str, at: int, where: tuple[int, int],
+             inline: bool = False) -> None:
+        keys = [] if inline else self._components(rel, *where)
         known = self.found.screens.get(name)
         if known is not None:
             if keys and known and set(keys) != set(known):
@@ -223,7 +284,7 @@ class Reader:
         self.found.sites[name] = (rel, at)
         if name not in nav.screens:
             nav.screens.append(name)
-        if not keys:
+        if not keys and not inline:
             self.found.unread.add(name)
 
     def _components(self, rel: str, start: int, end: int) -> list[Key]:
@@ -267,12 +328,14 @@ class Reader:
             f = self.code.files[rel]
             found: list[tuple[int, str | None]] = []
             for m in _CALL.finditer(f.text):
-                if f.in_string(m.start()):
-                    continue
+                on = _receiver(f.masked, m.start(2))
+                navish = on is not None and bool(_NAV_RECEIVER.search(on))
+                if f.in_string(m.start()) or not _may_open(m.group(2), on):
+                    continue                    # `list.push('Feed')`, `s.replace('A', '')`
                 value = self.value(m)
                 if value is not None:
                     found.append((m.start(2), value))
-                elif ((m.group(2) in _NAV_CALLS or _NAV_RECEIVER.search(m.group(1) or ""))
+                elif ((m.group(2) in _NAV_CALLS or navish)
                       and not f.text.startswith("{", m.end())
                       and not f.text.startswith(")", m.end())):
                     found.append((m.start(2), None))
@@ -281,8 +344,10 @@ class Reader:
                 if value is not None and not f.in_string(m.start()):
                     found.append((m.start(), value))
             for m in _NAME.finditer(f.text):
-                if (not f.in_string(m.start())
-                        and _NAME_CONTEXT.search(f.masked, max(0, m.start() - 160), m.start())):
+                context = _NAME_CONTEXT.search(f.masked, max(0, m.start() - 160), m.start())
+                call = context.group("call") if context else None
+                if (context and not f.in_string(m.start()) and (
+                        not call or _may_open(call, _receiver(f.masked, context.start("call"))))):
                     value = self.value(m)
                     if value is not None:
                         found.append((m.start(), value))
@@ -299,8 +364,10 @@ class Reader:
         f = self.code.files[rel]
         hits: dict[int, str] = {}
         for m in HREF.finditer(f.text):
-            if not f.in_string(m.start()):
-                at = m.start("call") if m.group("call") else m.start()
+            call = m.group("call")
+            if not f.in_string(m.start()) and (
+                    not call or _may_open(call, _receiver(f.masked, m.start("call")))):
+                at = m.start("call") if call else m.start()
                 hits[at] = expo.match(m.group("url")) or m.group("url")
         out: list[tuple[int, str | None]] = []
         for at, name in found:
@@ -328,31 +395,68 @@ def navigator(found: Found, rel: str, at: int, tabs: bool) -> Navigator:
     return nav
 
 
-_NAV_OPEN = re.compile(r"<\s*([\w$]+)\.Navigator\b")
-_NAV_CLOSE = re.compile(r"<\s*/\s*([\w$]+)\.Navigator\s*>")
 Block = tuple[int, int, int]      # a `<X.Navigator>` block: its `<`, its attributes, its end
 
 
-def _navigator_blocks(masked: str) -> dict[str, list[Block]]:
+def _tag(part: str, aliases: dict[str, str]) -> str:
+    """A pattern for a navigator's `part` as JSX writes it: `X.Screen` (group 1: `X`), or
+    one of the names its parts were taken apart into (group 2)."""
+    names = "|".join(re.escape(a) for a in aliases)
+    return rf"([\w$]+)\.{part}" + (f"|({names})" if names else "")
+
+
+def _parts(masked: str) -> tuple[dict[str, str], dict[str, str], set[str]]:
+    """The navigators whose parts a file takes apart (`const { Navigator, Screen: S } =
+    createNativeStackNavigator()`): the name of each one's `Navigator` and of its `Screen`,
+    each to a name for that navigator, and the names of the tab and drawer ones."""
+    navs: dict[str, str] = {}
+    screens: dict[str, str] = {}
+    tabs: set[str] = set()
+    for m in _CREATE_PARTS.finditer(masked):
+        names: dict[str, str] = {}
+        for item in m.group(1).split(","):
+            theirs, _, mine = item.partition(":")
+            alias = mine.strip() or theirs.strip()
+            if re.fullmatch(js.NAME, alias):
+                names[theirs.strip()] = alias
+        var = names.get("Navigator") or names.get("Screen")
+        if var is None:
+            continue
+        if "Navigator" in names:
+            navs[names["Navigator"]] = var
+        if "Screen" in names:
+            screens[names["Screen"]] = var
+        if _TABS.search(m.group(2)):
+            tabs.add(var)
+    return navs, screens, tabs
+
+
+def _navigator_blocks(masked: str, navs: dict[str, str] | None = None) -> dict[str, list[Block]]:
     """Each `<X.Navigator>...</X.Navigator>` block of a file, by the navigator's variable
-    `X`. One variable (`const Stack = createNativeStackNavigator()`) may draw several
-    navigators, each with its own screens."""
-    marks = sorted([(m.start(), m.group(1), m.end()) for m in _NAV_OPEN.finditer(masked)]
-                   + [(m.start(), m.group(1), -1) for m in _NAV_CLOSE.finditer(masked)])
+    `X` (or, for a navigator taken apart, by the name `navs` gives its `Navigator`). One
+    variable (`const Stack = createNativeStackNavigator()`) may draw several navigators,
+    each with its own screens."""
+    tag = _tag("Navigator", navs or {})
+    def var(m: re.Match[str]) -> str:
+        return m.group(1) or (navs or {})[m.group(2)]
+    marks = sorted([(m.start(), var(m), m.end())
+                    for m in re.finditer(rf"<\s*(?:{tag})(?![\w$])", masked)]
+                   + [(m.start(), var(m), -1)
+                      for m in re.finditer(rf"<\s*/\s*(?:{tag})\s*>", masked)])
     open_: dict[str, list[tuple[int, int]]] = {}
     blocks: dict[str, list[Block]] = {}
-    for at, var, attrs in marks:
+    for at, name, attrs in marks:
         if attrs >= 0:
             end = _tag_end(masked, attrs)
             if masked[end - 1] == "/":                  # `<X.Navigator />`: no screens
-                blocks.setdefault(var, []).append((at, attrs, end))
+                blocks.setdefault(name, []).append((at, attrs, end))
             else:
-                open_.setdefault(var, []).append((at, attrs))
-        elif open_.get(var):
-            start, head = open_[var].pop()
-            blocks.setdefault(var, []).append((start, head, at))
-    for var, left in open_.items():                     # never closed: runs to the end
-        blocks.setdefault(var, []).extend((start, head, len(masked)) for start, head in left)
+                open_.setdefault(name, []).append((at, attrs))
+        elif open_.get(name):
+            start, head = open_[name].pop()
+            blocks.setdefault(name, []).append((start, head, at))
+    for name, left in open_.items():                    # never closed: runs to the end
+        blocks.setdefault(name, []).extend((start, head, len(masked)) for start, head in left)
     return blocks
 
 
@@ -409,21 +513,107 @@ def _value_end(masked: str, start: int) -> int:
 
 
 _KEY = re.compile(rf"\s*(['\"]?)({js.NAME})\1\s*:\s*")
+_SHORT = re.compile(rf"\s*({js.NAME})\s*(?=[,}}]|$)")
 
 
 def _entries(text: str, masked: str, brace: int) -> list[tuple[str, int, int]]:
     """The `key: value` entries of the object literal opening at `brace`: (key, where its
-    value starts, where it ends)."""
+    value starts, where it ends). A shorthand `{ Home }` is `Home: Home`."""
     out = []
     end = close_of(masked, brace, "{", "}")
     at = brace + 1
     while at < end:
         m = _KEY.match(text, at)
+        short = None if m else _SHORT.match(masked, at, end)
         stop = _value_end(masked, m.end() if m else at)
         if m and stop > m.end():
             out.append((m.group(2), m.end(), stop))
+        elif short:
+            out.append((short.group(1), short.start(1), short.end(1)))
         at = stop + 1
     return out
+
+
+def _brace(masked: str, start: int, end: int) -> int:
+    """The `{` the value at `start`..`end` opens with, or -1 when it is not an object."""
+    head = len(masked[start:end]) - len(masked[start:end].lstrip())
+    return start + head if masked.startswith("{", start + head) else -1
+
+
+def _screen_value(text: str, masked: str, start: int, end: int) -> tuple[int, int] | None:
+    """Where the component of a screen entry's value is: the value itself, or its
+    `screen` in `{ screen: X, ... }`; None for a string or an object without one."""
+    brace = _brace(masked, start, end)
+    if brace < 0:
+        return None if masked[start:end].lstrip().startswith(("'", '"', "`")) else (start, end)
+    return next(((s, e) for k, s, e in _entries(text, masked, brace) if k == "screen"), None)
+
+
+def _openers(masked: str, at: int) -> Iterator[int]:
+    """The brackets that hold position `at`, innermost first. `masked` has its strings
+    blanked."""
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        ch = masked[i]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth == 0:
+                yield i
+            else:
+                depth -= 1
+
+
+def _called(masked: str, paren: int) -> str:
+    """The name of the function called with the `(` at `paren`; empty when it is not a
+    call to a name."""
+    if masked[paren] != "(":
+        return ""
+    m = re.search(rf"({js.NAME})\s*$", masked[max(0, paren - 80):paren])
+    return m.group(1) if m else ""
+
+
+def _opener(masked: str, close: int) -> int:
+    """The bracket that the `)` or `]` at `close` closes; -1 when none does."""
+    return next(_openers(masked, close), -1)
+
+
+def _receiver(masked: str, at: int) -> str | None:
+    """What the call whose name starts at `at` is made on (`props.navigation` in
+    `props.navigation.push(`, `useNavigation()` in `useNavigation().push(`); None for a
+    bare call, empty for a value that is not a name (`'a'.replace(`)."""
+    j = at
+    while j > 0 and masked[j - 1].isspace():
+        j -= 1
+    if j == 0 or masked[j - 1] != ".":
+        return None
+    end = j = j - 1
+    while True:
+        while j > 0 and masked[j - 1].isspace():
+            j -= 1
+        if j > 0 and masked[j - 1] in "?!":          # `a?.b`, `a!.b`
+            j -= 1
+        while j > 0 and masked[j - 1] in ")]":       # `useNavigation().push`, `a[0].push`
+            j = max(_opener(masked, j - 1), 0)
+        k = j
+        while k > 0 and (masked[k - 1].isalnum() or masked[k - 1] in "_$"):
+            k -= 1
+        if k == j:
+            break
+        j = k
+        dot = j
+        while dot > 0 and masked[dot - 1].isspace():
+            dot -= 1
+        if dot == 0 or masked[dot - 1] != ".":
+            break
+        j = dot - 1
+    return masked[j:end]
+
+
+def _may_open(call: str, on: str | None) -> bool:
+    """Can call `call` made on `on` (see `_receiver`) open a screen? `navigate` and its
+    kind always may; `push`, `replace`, `go` and `reset` only bare or on navigation's."""
+    return call in _NAV_CALLS or on is None or bool(_NAV_RECEIVER.search(on))
 
 
 def _constants(code: Code) -> dict[tuple[str, str], set[str]]:

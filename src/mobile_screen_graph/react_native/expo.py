@@ -9,7 +9,8 @@ dropped: `app/index.tsx` is `/`, `app/items/[id].tsx` is `/items/[id]`,
 navigator around its folder's screens), `_sitemap`, and the `+` files (`+not-found`,
 `+html`, `x+api` server routes). The screen draws the file's default export.
 
-A URL opens the screen whose path it matches, the `(group)` folders left out:
+A URL opens the screen whose path it matches, the `(group)` folders left out of both
+(`/(tabs)/items/7` is `/items/7`):
 `router.push('/x')`, `replace`, `navigate`, `dismissTo`, `<Link href="/x">`,
 `<Redirect href="/x">`, and `{ pathname: '/x/[id]' }`. A `[id]` segment matches any value,
 a `[...rest]` one or more segments; a segment built at run time (`` `/items/${id}` ``) matches
@@ -72,7 +73,10 @@ class ExpoRoutes:
     def match(self, url: str) -> str | None:
         """The screen a URL opens (see the module's docstring); None when none does."""
         path = re.split(r"[?#]", _RUN_TIME.sub(_ANY, url), maxsplit=1)[0]
-        wanted = [s for s in path.split("/") if s]
+        exact = "/" + "/".join(s for s in path.split("/") if s)
+        if any(r.name == exact for r in self.routes):   # its group written out: that one
+            return exact
+        wanted = [s for s in path.split("/") if s and not _is_group(s)]
         best: tuple[tuple[int, ...], str] | None = None
         for route in self.routes:
             score = _score(route.segments, wanted)

@@ -165,23 +165,24 @@ class Code:
                 return found
         return None
 
-    def exported(self, rel: str, name: str) -> Key | None:
-        """The declaration file `rel` exports as `name`."""
+    def exported(self, rel: str, name: str, _seen: set[Key] | None = None) -> Key | None:
+        """The declaration file `rel` exports as `name`. Files that pass each other on in
+        a loop (`a.ts`: `export * from './b'`, `b.ts`: `export * from './a'`) are each
+        asked once."""
+        seen = set() if _seen is None else _seen
+        if (rel, name) in seen:
+            return None
+        seen.add((rel, name))
         f = self.files[rel]
         local = f.exports.own.get(name)
         if local is not None:                      # its own, or a name it imported
             return (rel, local) if local in f.decls else self.resolve(rel, local)
         if name in f.decls and name != "default":
             return rel, name
-        if name in f.exports.passed:
-            module, theirs = f.exports.passed[name]
+        passed = [f.exports.passed[name]] if name in f.exports.passed else []
+        for module, theirs in passed + [(m, name) for m in f.exports.whole]:
             for target in self.module(rel, module):
-                found = self.exported(target, theirs)
-                if found is not None:
-                    return found
-        for module in f.exports.whole:
-            for target in self.module(rel, module):
-                found = self.exported(target, name)
+                found = self.exported(target, theirs, seen)
                 if found is not None:
                     return found
         return None

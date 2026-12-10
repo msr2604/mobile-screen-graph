@@ -7,7 +7,9 @@ from typing import Any
 
 class Scope(StrEnum):
     IN = "in"                  # a signed-out user can get here: counts for coverage
-    SIGN_IN = "sign_in"        # only with an account: out of scope
+    SIGN_IN = "sign_in"        # signing in, or only with an account: out of scope. A
+                               # sign-in screen opens signed out, but a walk that never
+                               # signs in goes no further
     INTERNAL = "internal"      # developer or debug screen: users never see it
     UNLINKED = "unlinked"      # the code shows no way in from the app's start
     SAFETY = "safety"          # opens only after a step a safe automated test never

@@ -40,7 +40,7 @@ _HOW: list[tuple[str, re.Pattern[str]]] = [
         r"navigateAndReset|\.reset\(|resetTo")),
     ("modal", re.compile(
         r"\bpresent\(|\.sheet\(|fullScreenCover|popover|showDialog|showModalBottomSheet|"
-        r"showCupertinoModalPopup|\bshowModal|DialogFragment|BottomSheet|AlertDialog|"
+        r"showCupertinoModalPopup|\bshowModal|"
         r"\.show\(\s*(?:supportFragmentManager|childFragmentManager|parentFragmentManager|"
         r"fragmentManager)|modalPresentationStyle|presentModal|Navigation\.showModal|"
         r"\bmodal\b|SheetContents|[Ss]heet\(|\w*(?:Dialog|Sheet)\w*\.show\(|showBottomSheet")),
@@ -60,6 +60,9 @@ _HOW: list[tuple[str, re.Pattern[str]]] = [
         r"component:|\bnavigate\(|jumpTo|\.open\w*\(|[Ll]auncher\w*\s*[?!]?\.launch\(|"
         r"\.launch\(\s*(?:Intent\(|\w+\.(?:new|create|get|build)\w*Intent\b)")),
 ]
+# a screen whose kind says it is a dialog or a sheet is shown as a modal, but its name alone
+# is no call: `val s = InfoBottomSheet.newInstance(); list.add(s)` shows nothing
+_MODAL_NAMES = re.compile(r"DialogFragment|BottomSheet|AlertDialog")
 _CALL = re.compile("|".join(f"(?:{rx.pattern})" for how, rx in _HOW if how != "tab"))
 
 _TRIGGER: list[tuple[str, re.Pattern[str]]] = [
@@ -165,7 +168,7 @@ def _how(ahead: list[str]) -> str:
     """The kind of the nearest call that shows the screen: the site's own line first."""
     for line in ahead:
         for how, rx in _HOW:
-            if rx.search(line):
+            if rx.search(line) or (how == "modal" and _MODAL_NAMES.search(line)):
                 return how
     return ""
 

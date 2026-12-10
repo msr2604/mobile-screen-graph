@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 
 from mobile_screen_graph import scan
-from mobile_screen_graph.code import lines_of, read_code
+from mobile_screen_graph.code import blank_strings, lines_of, read_code
+from mobile_screen_graph.ios.swiftui_code import preview_spans
 from mobile_screen_graph.model import SourcePath, SourceScreen
 
 EXTS = (".swift", ".m", ".h")           # where classes are declared
@@ -14,6 +15,9 @@ CODE_EXTS = (".swift", ".m")            # where code runs
 _APP_ENTRY = re.compile(r"(AppDelegate|SceneDelegate|App)\.(swift|m)$")
 # `@implementation Name`, or a class extension `@interface Name ()` in the `.m`
 _WRITTEN = re.compile(r"\s*@(?:implementation[ \t]+(\w+)|interface[ \t]+(\w+)[ \t]*\()")
+# `extension Name`, after attributes and access words
+_EXTENSION = re.compile(r"\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|"
+                        r"fileprivate|open)\s+)?extension\s+(\w+)\b")
 
 
 def paths(root: Path, mine: list[SourceScreen], everyone: list[SourceScreen],
@@ -25,7 +29,9 @@ def paths(root: Path, mine: list[SourceScreen], everyone: list[SourceScreen],
     owners: dict[str, list[tuple[str, int]]] = {}
     for s in everyone:
         owners.setdefault(s.file, []).append((s.name, s.line))
-    for rel, written in _implementations(root, {s.name for s in everyone}).items():
+    names = {s.name for s in everyone}
+    for rel, written in [*_implementations(root, names).items(),
+                         *_extensions(root, names).items()]:
         owners.setdefault(rel, []).extend(written)
     for s in everyone:                  # declared in X.h, written nowhere we can see
         sibling = s.file[:-2] + ".m"
@@ -34,8 +40,41 @@ def paths(root: Path, mine: list[SourceScreen], everyone: list[SourceScreen],
             owners.setdefault(sibling, []).append((s.name, 1))
     refs = scan.find_references(root, owners, {s.name for s in everyone}, CODE_EXTS)
     own = {s.name for s in mine}
-    return [SourcePath(src, dst, sites) for (src, dst), sites in sorted(refs.items())
-            if src in own]
+    previews = _preview_lines(root, {site.rpartition(":")[0] for sites in refs.values()
+                                     for site in sites})
+    found = []
+    for (src, dst), sites in sorted(refs.items()):
+        kept = [site for site in sites if site not in previews]
+        if src in own and kept:
+            found.append(SourcePath(src, dst, kept))
+    return found
+
+
+def _extensions(root: Path, names: set[str]) -> dict[str, list[tuple[str, int]]]:
+    """Where a screen's Swift extensions are, by file: the line of each `extension Name`.
+    The code in an extension is the screen's own, in whatever file it is written."""
+    found: dict[str, list[tuple[str, int]]] = {}
+    for f in scan.source_files(root, (".swift",)):
+        rel = f.relative_to(root).as_posix()
+        for number, line in enumerate(lines_of(read_code(f)), 1):
+            m = _EXTENSION.match(line)
+            if m and m.group(1) in names:
+                found.setdefault(rel, []).append((m.group(1), number))
+    return found
+
+
+def _preview_lines(root: Path, files: set[str]) -> set[str]:
+    """The "file:line" sites inside a Swift file's previews (`#Preview`, a
+    `PreviewProvider`): code Xcode shows, never the app."""
+    found: set[str] = set()
+    for rel in files:
+        if not rel.endswith(".swift"):
+            continue
+        text = read_code(root / rel)
+        for start, end in preview_spans(blank_strings(text)):
+            first, last = text.count("\n", 0, start) + 1, text.count("\n", 0, end) + 1
+            found |= {f"{rel}:{n}" for n in range(first, last + 1)}
+    return found
 
 
 def _implementations(root: Path, names: set[str]) -> dict[str, list[tuple[str, int]]]:

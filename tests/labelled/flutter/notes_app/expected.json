@@ -1,0 +1,15 @@
+{
+  "framework": "flutter",
+  "start": "HomeScreen",
+  "screens": ["AboutScreen", "EditNoteScreen", "HomeScreen", "NoteScreen", "SearchScreen",
+              "SettingsScreen"],
+  "paths": [
+    ["HomeScreen", "EditNoteScreen"],
+    ["HomeScreen", "NoteScreen"],
+    ["HomeScreen", "SearchScreen"],
+    ["HomeScreen", "SettingsScreen"],
+    ["NoteScreen", "EditNoteScreen"],
+    ["SearchScreen", "NoteScreen"],
+    ["SettingsScreen", "AboutScreen"]
+  ]
+}

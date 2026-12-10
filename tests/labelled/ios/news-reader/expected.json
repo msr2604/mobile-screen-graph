@@ -1,0 +1,19 @@
+{
+  "framework": "native",
+  "start": "HomeView",
+  "screens": [
+    "HomeView",
+    "LatestNewsView",
+    "ArticleView",
+    "SettingsView",
+    "HelpViewController",
+    "ContactView"
+  ],
+  "paths": [
+    ["HomeView", "LatestNewsView"],
+    ["HomeView", "SettingsView"],
+    ["LatestNewsView", "ArticleView"],
+    ["SettingsView", "HelpViewController"],
+    ["HelpViewController", "ContactView"]
+  ]
+}

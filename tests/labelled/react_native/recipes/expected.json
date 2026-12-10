@@ -1,0 +1,15 @@
+{
+  "about": "Counted by hand from the code: 6 stack screens, the paths a person can take between them, the start screen. Traps that are not screens or paths: a screen: entry in a TypeScript type, list.push('Profile'), title.replace('Login', ''), a screen pushing itself, an export * loop.",
+  "start": "Home",
+  "screens": ["Home", "Login", "Profile", "Recipe", "Search", "Settings"],
+  "paths": [
+    ["Home", "Recipe"],
+    ["Home", "Search"],
+    ["Home", "Settings"],
+    ["Login", "Home"],
+    ["Recipe", "Search"],
+    ["Search", "Recipe"],
+    ["Settings", "Login"],
+    ["Settings", "Profile"]
+  ]
+}

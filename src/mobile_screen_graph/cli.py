@@ -40,8 +40,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", choices=[p.value for p in Platform], default=None,
                         help="which app to read (default: android, or ios when the folder "
                         "has no Android app but has an iOS one)")
-    parser.add_argument("--framework", default="native",
-                        help="how the screens are built: " + ", ".join(f.value for f in Framework))
+    parser.add_argument("--framework", default=None,
+                        help="how the screens are built: " + ", ".join(f.value for f in Framework)
+                        + " (default: flutter or react-native when the folder says so, "
+                        "else native)")
     parser.add_argument("--subdir", default="", help="where the app sits inside the folder")
     parser.add_argument("--json", type=Path, metavar="FILE", help="write the whole graph as JSON")
     parser.add_argument("--dot", type=Path, metavar="FILE",
@@ -64,10 +66,16 @@ def main(argv: list[str] | None = None) -> int:
             if out is not None and not out.expanduser().parent.is_dir():
                 raise SetupError(f"cannot write {out}: no folder {out.parent}")
         folder = source_folder(args.source, args.cache.expanduser(), args.update)
-        app = App(folder.resolve().name, Framework.parse(args.framework, "--framework", "app"),
+        code = folder / args.subdir if args.subdir else folder
+        framework = args.framework
+        if framework is None:
+            framework, why = guess_framework(code)
+            if why:
+                print(f"screen-graph: reading it as {framework} ({why}); give --framework "
+                      "to read it another way", file=sys.stderr)
+        app = App(folder.resolve().name, Framework.parse(framework, "--framework", "app"),
                   source_subdir=args.subdir, scope_rule=rules(args.rule))
-        platform = Platform(args.platform) if args.platform else guess_platform(
-            folder / args.subdir if args.subdir else folder)
+        platform = Platform(args.platform) if args.platform else guess_platform(code, folder)
         graph = analyze(app, platform, folder, commit_of(folder))
     except SetupError as err:
         print(f"screen-graph: {err}", file=sys.stderr)
@@ -105,17 +113,71 @@ _NOT_APP = {".git", "node_modules", "build", "Pods", ".gradle", "DerivedData", "
             "Carthage", ".dart_tool", ".venv"}
 
 
-def guess_platform(folder: Path) -> Platform:
+def guess_framework(folder: Path) -> tuple[str, str]:
+    """(framework, why) from the files at the top of the app's folder: Flutter when its
+    pubspec.yaml uses Flutter, React Native when its package.json needs react-native or
+    expo, else native (with no why: that is the default)."""
+    pubspec = folder / "pubspec.yaml"
+    if pubspec.is_file() and re.search(r"(?m)^\s+(?:sdk:\s*)?flutter\b",
+                                       _text(pubspec)):
+        return Framework.FLUTTER.value, "its pubspec.yaml uses Flutter"
+    package = folder / "package.json"
+    if package.is_file():
+        try:
+            data = json.loads(_text(package))
+        except ValueError:
+            data = {}
+        needs = {**(data.get("dependencies") or {}), **(data.get("devDependencies") or {})} \
+            if isinstance(data, dict) else {}
+        for name in ("react-native", "expo"):
+            if name in needs:
+                return Framework.REACT_NATIVE.value, f"its package.json needs {name}"
+    return Framework.NATIVE.value, ""
+
+
+def _text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def guess_platform(folder: Path, top: Path | None = None) -> Platform:
     """Android, unless the folder holds no Android app (no AndroidManifest.xml) but does
-    hold an iOS one (an Xcode project or Swift package)."""
+    hold an iOS one (an Xcode project or Swift package). With --subdir, the Xcode project
+    usually sits above the app's folder (`top`), so the folders up to `top` count too."""
+    if top is not None and folder != top and not _has_android(folder):
+        above = folder
+        while above.resolve().is_relative_to(top.resolve()):
+            if _ios_marks(above):
+                return Platform.IOS
+            if above.resolve() == top.resolve():
+                break
+            above = above.parent
     ios = False
     for here, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if d not in _NOT_APP and not d.endswith(".xcodeproj")]
         if "AndroidManifest.xml" in files:
             return Platform.ANDROID
-        ios = ios or "Package.swift" in files or any(
-            d.endswith((".xcodeproj", ".xcworkspace")) for d in os.listdir(here))
+        ios = ios or _ios_marks(Path(here))
     return Platform.IOS if ios else Platform.ANDROID
+
+
+def _ios_marks(folder: Path) -> bool:
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return False
+    return "Package.swift" in names or any(
+        d.endswith((".xcodeproj", ".xcworkspace")) for d in names)
+
+
+def _has_android(folder: Path) -> bool:
+    for _, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in _NOT_APP]
+        if "AndroidManifest.xml" in files:
+            return True
+    return False
 
 
 def source_folder(source: str, cache: Path, update: bool = False) -> Path:

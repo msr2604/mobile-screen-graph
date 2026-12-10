@@ -47,6 +47,9 @@ def git(*args: str, cwd: Path | None = None) -> str:
                               check=False, env=env, timeout=GIT_SECONDS)
     except subprocess.TimeoutExpired as err:
         raise SetupError(mask(f"git {' '.join(args)}: no answer after {GIT_SECONDS} s")) from err
+    except OSError as err:              # git is not installed: a local folder needs none
+        raise SetupError(f"git could not be run ({err.strerror or err}): install git to "
+                         "read a repository address; a folder on disk needs none") from err
     if done.returncode:
         raise SetupError(mask(f"git {' '.join(args)}: {done.stderr.strip()[:300]}"))
     return done.stdout

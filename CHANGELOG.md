@@ -19,6 +19,56 @@ Fixes from a second review. The Wikipedia counts are unchanged.
 - `python -m mobile_screen_graph` is tested. The checkout docstring says the tag matching
   is for callers that pass a version; the command line never does.
 
+Fixes from a third review. The Wikipedia counts are still unchanged.
+
+- Small hand-counted apps, one per platform, in `tests/labelled/`: the screens, paths,
+  start and scopes a person counted must come out exactly.
+- No git installed: a folder on disk is read as before, and a git address says to install
+  git instead of crashing.
+- Without `--framework`, a folder whose `pubspec.yaml` uses Flutter, or whose
+  `package.json` needs `react-native` or `expo`, is read as that, and it says so.
+- `docs`, `scripts`, `test`, `tests` and `build` folders are left out only near the top of
+  the repository or right under `src`/`app`, not inside the app's code
+  (`lib/features/test/`). `Extensions/` and `Widgets/` folders are read as the app's code.
+- With `--subdir`, an Xcode project or `Package.swift` above the subfolder makes it iOS.
+- Scope: an app that opens on its sign-in screen keeps that screen and what it opens
+  without signing in in scope. A screen that a router class opens from an in-scope screen
+  is not ruled out by its other paths. A `--rule in:X` also brings back the screens X
+  leads to. Sign-in screens now say a signed-out user can open them.
+- A name like `InfoBottomSheet` or `DeleteDialogFragment` on its own is a reference, not a
+  call; it still marks the path as a modal.
+- Comments after JSX (`</Text> // ...`, `{x}</View> // ...`) and after text with an
+  apostrophe (`Don't`) are blanked.
+- iOS: a home screen with a link or words of its own is the start screen; only a view that
+  just wraps one other view is skipped.
+- iOS: `NavigationLink("Title") { Detail() }` opens Detail.
+- iOS: private views with the same name in two files are kept apart (`Feed.Row`).
+- iOS: `#Preview` blocks and `PreviewProvider` previews make no paths, in SwiftUI or UIKit.
+- iOS: a route `switch` that only draws an icon or a title adds no screens, and a modifier
+  argument like `.submitLabel(.search)` does not open the `search` route.
+- iOS: test, preview and watch/widget/extension filters match whole words, so
+  `LatestNewsView` and a `Watchlist/` folder are kept.
+- iOS: a UIKit `extension HomeViewController` in its own file counts as Home's code.
+- Flutter: GetX pages (`GetView<C>`, `GetWidget<C>`) are screens.
+- Flutter: a page's `static const routeName` is that page's own route, so
+  `HomePage.routeName` no longer matches every page.
+- Flutter: a path with a value in it (`'/user/$id'`) opens `/user/:id`, and a route
+  written out in full (`/user/new`) wins over one with a parameter.
+- Flutter: a `>` comparison inside a route's arguments no longer hides the rest of it.
+- Flutter: only the app's own `home:` sets the start screen, not `case X.home:`.
+- Flutter: route paths kept in constants are read: top-level, class constants (even the
+  same name in two classes) and enum values with a `path` field.
+- React Native: two files that re-export each other (`export * from`) no longer crash.
+- React Native: `{ screen: X }` in a TypeScript type or in navigate params is no screen
+  and does not change the start.
+- React Native: static configs (`createNativeStackNavigator({ screens: { Home } })`, with
+  `groups`) and `const { Navigator, Screen } = create...Navigator()` are read.
+- React Native: `push`, `replace`, `go` and `reset` count only on navigation objects, not
+  on lists or strings.
+- React Native: object navigators start on their own `initialRouteName`, else their first
+  listed screen, even when a nested navigator sets its own.
+- Expo Router: URLs written with a group (`/(tabs)/items/7`) match their screen.
+
 ## 0.3.0 (2026-12-08)
 
 Fixes from a review, mostly about accuracy. On the Wikipedia app: the same 157 screens;

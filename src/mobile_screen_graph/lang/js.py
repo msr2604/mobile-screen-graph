@@ -33,6 +33,9 @@ _REQUIRE = re.compile(rf"\b(?:const|let|var)[ \t]+({NAME}|\{{[^{{}}]*\}})[ \t]*=
                       rf"\([ \t]*(['\"])([^'\"\n]+)\2[ \t]*\)(?:[ \t]*\.[ \t]*({NAME}))?")
 _EXPORT_LIST = re.compile(r"^[ \t]*export[ \t]+(?!type\b)(\*(?:[ \t]+as[ \t]+[\w$]+)?|\{[^{}]*\})"
                           r"[ \t]*(?:from[ \t]*(['\"])([^'\"\n]+)\2)?", re.M)
+# a TypeScript type, up to its `=` or the `{` of its body
+_TYPE_DECL = re.compile(rf"^[ \t]*(?:export[ \t]+)?(?:declare[ \t]+)?(?:type[ \t]+{NAME}\b[^=\n]*="
+                        rf"|interface[ \t]+{NAME}\b[^{{\n]*\{{)", re.M)
 # what may end a line and still go on to the next one: an operator, an open bracket
 _GOES_ON_AFTER = tuple("=([{,.?:+-*/%&|<>!")
 _GOES_ON_BEFORE = tuple(".?:)]}+-*/%&|=<>,")
@@ -105,6 +108,19 @@ def declarations(masked: str) -> list[Span]:
         if not _PLAIN.fullmatch(masked, m.end(), end):
             found.append(Span("default", m.end(), end, m.start()))
     return _top_level(masked, found)
+
+
+def type_spans(masked: str) -> list[tuple[int, int]]:
+    """Where each TypeScript `type X = ...` and `interface X { ... }` of a file (`masked`:
+    comments and strings blanked) is: (start, end). What is written there is a type, not
+    code that runs."""
+    out = []
+    for m in _TYPE_DECL.finditer(masked):
+        if masked[m.end() - 1] == "{":
+            out.append((m.start(), close_of(masked, m.end() - 1, "{", "}")))
+        else:
+            out.append((m.start(), statement_end(masked, m.end())))
+    return out
 
 
 def type_end(masked: str, start: int) -> int:

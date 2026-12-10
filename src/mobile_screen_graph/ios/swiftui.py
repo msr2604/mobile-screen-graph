@@ -29,19 +29,36 @@ from mobile_screen_graph.model import SourcePath, SourceScreen
 _SCREEN = re.compile(
     r"(?:rootView:\s*|destination:\s*|NavigationLink\s*\{\s*|(?:\.sheet|\.fullScreenCover|"
     r"\.navigationDestination|\.popover)\b[^\n{]*\{\s*(?:\w+\s+in\s+)?)(\w+)\s*\(")
-# a SwiftUI container or control written right in a route's case: the case draws a screen
+# a SwiftUI container written right in a route's case: the case draws a screen. A case
+# that only draws a `Text`, an `Image`, a `Label` or a `Button` (an icon or a title for the
+# route, `case .home: Image(systemName: "house")`) draws no screen
 _DRAWS = re.compile(r"(?<![\w.])(?:List|ScrollView|VStack|HStack|ZStack|LazyVStack|LazyHStack|"
-                    r"LazyVGrid|Form|Text|Image|Button|NavigationStack|TabView|Group|"
-                    r"GeometryReader)\s*[({]")
+                    r"LazyVGrid|Form|NavigationStack|TabView|GeometryReader)\s*[({]")
+# what a view draws or opens itself: a view holding one of these is no mere wrapper
+_OWN_CONTENT = re.compile(r"(?<![\w.])(?:Text|Button|List|Image|Label|Form|TextField|"
+                          r"SecureField|Toggle|Picker|Link|Menu|NavigationLink|ForEach)"
+                          r"\s*[({]|\.(?:sheet|fullScreenCover|popover|navigationDestination)\b")
 _ELSE = re.compile(r"\belse\b")
+_LINK = re.compile(r"(?<![\w.])NavigationLink\s*\(")
 _PRESENTER = re.compile(r"\.(?:sheet|fullScreenCover|navigationDestination|popover)\b")
 _CALL = re.compile(r"(?<![\w])\.?([a-z_]\w*)\s*\(")
-_ROOT_SKIP = re.compile(r"(?i)test|preview|dummy|mock|placeholder")
+# a view for tests or previews, by the words of its name (`TestHostView`, not `LatestNews`)
+_ROOT_SKIP = re.compile(r"\b(?:tests?|ui tests?|previews?|dummy|mock|placeholder)\b")
 _WINDOW = re.compile(r"\bWindowGroup\b[^{\n]*\{")
 _MAIN = re.compile(r"@main\b|@UIApplicationMain\b")
 _APP = re.compile(r"@main\s+(?:(?:public|final)\s+)*(?:struct|class)\s+(\w+)\s*:[^{]*\bApp\b")
-_OTHER_TARGET = re.compile(r"(?i)watch|widget|extension|intent|clip|tv ?app|tvos|macos|vision")
+# a folder holding another target, by the words of its name: `Watch`, `WatchKit Extension`,
+# `Acme Watch App`, `WidgetExtension`, `App Clip`, `TV App` (not `Watchlist`, `Extensions`)
+_OTHER_TARGET = re.compile(r"\b(?:watch|widgets?|intents?|clip|tv|tv os|mac os|vision os|"
+                           r"\w+ extension)(?: kit)?(?: app)?"
+                           r"(?: extension)?$")
 FOLLOW_DEPTH = 3             # how deep a route case's helper properties are followed
+
+
+def name_words(name: str) -> str:
+    """A name as lower-case words: "WatchKit Extension" -> "watch kit extension"."""
+    spaced = re.sub(r"([a-z0-9])([A-Z])|([A-Z])([A-Z][a-z])", r"\1\3 \2\4", name)
+    return re.sub(r"[_\W]+", " ", spaced).strip().lower()
 
 
 def key(name: str) -> str:
@@ -105,8 +122,10 @@ def screens(code: SwiftCode, found_routes: Routes) -> list[SourceScreen]:
                 if t.name in code.views and t.kind != "extension"}
     names: set[str] = set()
     for f in code.files.values():
-        names |= {m.group(1) for m in _SCREEN.finditer(f.code) if m.group(1) in code.views}
+        made = (code.local.get((f.rel, m.group(1)), m.group(1)) for m in _SCREEN.finditer(f.code))
+        names |= {name for name in made if name in code.views}
         names |= set(_presented(code, f))
+        names |= set(_link_destinations(code, f))
     for shown in found_routes.shows.values():
         names |= set(shown)
     root = window_root(code)
@@ -149,6 +168,23 @@ def _presented(code: SwiftCode, f: SwiftFile) -> Iterator[str]:
                     yield made[0][1]
 
 
+def _link_destinations(code: SwiftCode, f: SwiftFile) -> Iterator[str]:
+    """The first view of the app's own in the trailing closure of `NavigationLink("Title")
+    { Detail() }`: the destination. After a `value:` or `destination:` argument the closure
+    is only the link's label."""
+    text = f.code
+    for m in _LINK.finditer(text):
+        close = close_of(text, m.end() - 1, "(", ")")
+        if re.search(r"\b(?:value|destination)\s*:", text[m.end():close]):
+            continue
+        trailing = re.match(r"\s*\{", text[close + 1:close + 200])
+        if trailing:
+            opened = close + trailing.end()
+            made = views_made(code, f, opened, close_of(text, opened, "{", "}"))
+            if made:
+                yield made[0][1]
+
+
 def window_root(code: SwiftCode) -> str:
     """The view the phone app's `@main` App shows in its `WindowGroup` (one named for tests
     or previews is not it), followed down through views that only wrap one other view. ""
@@ -157,7 +193,7 @@ def window_root(code: SwiftCode) -> str:
     app's."""
     apps: list[tuple[SwiftFile, str]] = []
     for f in code.files.values():
-        if _OTHER_TARGET.search(f.rel.rpartition("/")[0]) or not _MAIN.search(f.code):
+        if _other_target(f.rel) or not _MAIN.search(f.code):
             continue
         app = _APP.search(f.code)
         if app is None:
@@ -169,19 +205,28 @@ def window_root(code: SwiftCode) -> str:
         if body is None or window is None or window.start() > body.end:
             continue
         made = [n for _, n in views_made(code, f, window.end() - 1, body.end)
-                if not _ROOT_SKIP.search(n)]
+                if not _ROOT_SKIP.search(name_words(n))]
         if made:
             return _unwrapped(code, made[0])
     return ""
 
 
+def _other_target(rel: str) -> bool:
+    """Is a file in a folder of another target (`_OTHER_TARGET`, by whole words)?"""
+    return any(_OTHER_TARGET.search(name_words(part)) for part in rel.split("/")[:-1])
+
+
 def _unwrapped(code: SwiftCode, root: str) -> str:
+    """The view under a root that only wraps one other view: it makes that one view and
+    draws nothing of its own (no words, no list, no link, no sheet)."""
     seen = {root}
     while True:
-        inner = list(dict.fromkeys(n for b in code.bodies(root)
+        bodies = code.bodies(root)
+        inner = list(dict.fromkeys(n for b in bodies
                                    for _, n in views_made(code, code.files[b.file],
                                                           b.start, b.end)))
-        if len(inner) != 1 or inner[0] in seen:
+        if len(inner) != 1 or inner[0] in seen or any(
+                _OWN_CONTENT.search(code.files[b.file].code, b.start, b.end) for b in bodies):
             return root
         root = inner[0]
         seen.add(root)
@@ -318,4 +363,30 @@ def route_values(code: SwiftCode, f: SwiftFile, start: int, end: int,
         if re.search(r"(?:[=!]=|~=)$", before) or not re.search(
                 r"(?:[(,:?\[]|[^=!<>]=|\breturn|\bin)$", before):
             continue
+        if not m.group(1) and _modifier_argument(text, m.start()):
+            continue                          # `.submitLabel(.search)`: not the route
         yield m.start(), enum, m.group(2)
+
+
+def _modifier_argument(text: str, at: int) -> bool:
+    """Is `at` an argument of a view modifier, `.name(` chained on a view (`Text("")
+    .submitLabel(.search)`), rather than of the app's own call (`router.push(.search)`,
+    `path.append(.search)`, `open(.search)`)? `text` has its strings blanked."""
+    depth, i = 0, at - 1
+    while i >= max(0, at - 400):
+        if text[i] in ")]}":
+            depth += 1
+        elif text[i] in "([{":
+            if depth == 0:
+                break
+            depth -= 1
+        i -= 1
+    else:
+        return False
+    if text[i] != "(":
+        return False
+    call = re.search(r"\.\s*\w+\s*$", text[max(0, i - 200):i])
+    if call is None:
+        return False
+    receiver = text[max(0, i - 200):i][:call.start()].rstrip()
+    return not receiver or receiver[-1] in ")]}"

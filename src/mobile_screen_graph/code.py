@@ -18,7 +18,9 @@ class ClassDef:
     abstract: bool = False
 
 
-_REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {""}
+# after these a `/` starts a regex. Not after `<`, `>` or `}`: in JSX (`</View>`, `{x}/`)
+# that `/` closes a tag or is text, and taking it for a regex would hide a `//` comment
+_REGEX_AFTER = set("(,=:[!&|?{};+-*%^") | {""}
 _REGEX_WORDS = ("return", "typeof", "case", "in", "of", "delete", "void", "throw", "yield",
                 "await")
 
@@ -91,7 +93,7 @@ def _regex_can_start(text: str, i: int) -> bool:
         j -= 1
     if j < 0 or text[j] == "\n":
         return True
-    if text[j] in _REGEX_AFTER:
+    if text[j] in _REGEX_AFTER or text.startswith("=>", j - 1):    # `x => /a/.test(x)`
         return True
     word = re.search(r"(\w+)$", text[max(0, j - 10):j + 1])
     return bool(word and word.group(1) in _REGEX_WORDS)
@@ -116,6 +118,16 @@ def _regex_end(text: str, i: int) -> int:
     return -1
 
 
+def apostrophe(text: str, i: int) -> bool:
+    """A `'` between two letters ("Don't" in JSX text, a Swift or Kotlin comment's words
+    aside): an apostrophe, not a string's quote. Dart's raw string (`r'...'`) is a quote."""
+    if text[i] != "'" or i == 0 or i + 1 >= len(text):
+        return False
+    before, after = text[i - 1], text[i + 1]
+    raw = before in "rR" and (i < 2 or not (text[i - 2].isalnum() or text[i - 2] == "_"))
+    return before.isalpha() and after.isalpha() and not raw
+
+
 def strip_comments(text: str) -> str:
     """Blank out comments and keep every line number. Strings (triple-quoted ones too) and
     regex literals are respected, so a URL, a glob or a `/*` inside them is not taken for a
@@ -124,7 +136,7 @@ def strip_comments(text: str) -> str:
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
-        if ch in "'\"`":
+        if ch in "'\"`" and not apostrophe(text, i):
             end = string_end(text, i)
             out.append(text[i:end])
             i = end
@@ -155,7 +167,7 @@ def blank_strings(text: str) -> str:
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
-        if ch in "'\"`":
+        if ch in "'\"`" and not apostrophe(text, i):
             end = string_end(text, i)
             q = 3 if text.startswith(ch * 3, i) else 1
             close = q if end - i >= 2 * q and text[end - q:end] == ch * q else 0
