@@ -54,11 +54,11 @@ in the changelog.
 One-time setup:
 
 1. On PyPI, add a trusted GitHub publisher: workflow `release.yml`, environment `pypi`.
-2. In GitHub *Settings → Environments*, create `pypi`.
+2. In GitHub *Settings → Environments*, create `pypi` with yourself as required reviewer.
 3. Optional: Zenodo for a DOI per release.
 
 Each release:
 
 1. Set the version in `__init__.py`, `CITATION.cff` and `CHANGELOG.md` (a test checks).
 2. `make check`, commit, push.
-3. Publish a GitHub release tagged `v0.1.0` style. The workflow tests, builds and publishes.
+3. Publish a GitHub release tagged `v0.1.0` style. The workflow tests and builds, then waits for your approval in the Actions tab before it publishes.

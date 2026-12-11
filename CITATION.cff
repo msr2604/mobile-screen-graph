@@ -15,8 +15,8 @@ identifiers:
     value: 10.5281/zenodo.25038411
     description: "All versions; always points to the latest"
   - type: doi
-    value: 10.5281/zenodo.25038412
-    description: "Version 0.3.1"
+    value: 10.5281/zenodo.25076718
+    description: "Version 0.4.0"
 license: Apache-2.0
 repository-code: "https://github.com/msr2604/mobile-screen-graph"
 abstract: >-
