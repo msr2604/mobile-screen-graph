@@ -51,14 +51,16 @@ def test_every_folder_readme_names_only_files_that_exist() -> None:
 
 
 def test_the_readme_shows_what_the_command_really_prints() -> None:
-    """The lists, the Mermaid picture and the coverage in the README are the command's own
-    output for the small app in `tests/labelled/android/notes`, and the walks shown are the
-    example file."""
+    """The lists and the coverage in the README, and the Mermaid picture in the example
+    page, are the command's own output for the small app in
+    `tests/labelled/android/notes`, and the walks shown are the example file. (The README
+    is also the PyPI page, which draws no Mermaid, so the picture lives in docs.)"""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    example = (ROOT / "docs" / "example.md").read_text(encoding="utf-8")
     graph = analyze(App("notes", Framework.NATIVE), Platform.ANDROID,
                     ROOT / "tests" / "labelled" / "android" / "notes")
     assert show.listing_text(graph) in readme
-    assert "```mermaid\n" + show.to_mermaid(graph)[0] + "```" in readme
+    assert "```mermaid\n" + show.to_mermaid(graph)[0] + "```" in example
     seen = (ROOT / "docs" / "examples" / "seen.json").read_text(encoding="utf-8")
     assert "```json\n" + seen + "```" in readme
     assert show.coverage_text(cover(graph, json.loads(seen))) in readme

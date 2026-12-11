@@ -1,23 +1,24 @@
-# Security
+# 🛡️ Security
 
-mobile-screen-graph reads an app's source code on your machine and runs `git` to fetch it.
-It never builds or runs that code and sends nothing to a model or a server.
+mobile-screen-graph reads source code on your machine. It runs `git` only to fetch a git
+address. It never builds or runs the app's code. More: [what leaves your machine](docs/what-leaves-your-machine.md)
+and [responsible use](docs/responsible-use.md).
 
-## Reporting a problem
+## 📮 Report a problem
 
-Please report a vulnerability privately through GitHub: the repository's **Security** tab,
-then **Report a vulnerability**. Do not open a public issue for it.
+Report privately on GitHub: the **Security** tab, then **Report a vulnerability**.
+Please do not open a public issue.
 
-Useful to include: what you ran, what happened, and what should have happened. Examples of
-what counts:
+Say what you ran, what happened, and what you expected. For example:
 
-- a password or token ending up in a message, a log or the output files
-- reading or writing files outside the folder it was given
-- a crafted repository making it run a command
+| Kind | Example |
+|---|---|
+| a leak | a password or token in a message, a log or an output file |
+| a file outside the folder | it reads or writes outside the folder it was given |
+| a command | a crafted repository makes it run a command |
 
-You will get an answer within a week. Fixes are released as soon as they are ready, and
-the reporter is credited unless they prefer not to be.
+You get an answer within a week. Reporters are credited unless they prefer not to be.
 
-## Supported versions
+## 📦 Supported versions
 
-Only the latest release is supported.
+Only the latest release.

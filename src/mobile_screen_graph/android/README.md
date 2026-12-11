@@ -1,45 +1,30 @@
-# android
+# 🤖 android
 
-The Android readers: activities and fragments (`views.py`), Jetpack Compose destinations
-(`compose.py`), each destination's own words (`compose_texts.py`, through
-`resources.py`), and the app's own route types (`compose_routes.py`). Code only,
-regex-level, nothing built or run.
+Reads Android screens from source. Nothing is built or run.
 
 | Item | What |
 |---|---|
 | **Takes in** | a folder with the app's Kotlin, Java, manifests and `res/values` |
-| **Gives back** | screens (`activity`, `fragment`, `dialog`, `compose`), the paths between them, the start screen, the words only each Compose destination draws, and notes on what it could not read |
+| **Gives back** | screens (`activity`, `fragment`, `dialog`, `compose`), paths, the start screen, words only each Compose screen draws, and notes |
 | **Uses a model** | no |
 | **Depends on** | `kinds.py`, `model.py`, `scan.py`, `code.py`, `lang/kotlin.py`, `words.py` |
 
-## Route types
+## ✅ What it reads
 
-Many Compose apps keep their screens in a sealed class, interface or enum of routes, often
-in shared Kotlin Multiplatform code. A type is a route type when a typed destination names
-one of its members (`composable<Route.Home>`), when it is the element type of a back stack
-(`backStack: List<Route>`), or when it extends Navigation 3's `NavKey`; its name says
-nothing ("Route" is a bus route in a transit app).
+| Part | File | Reads |
+|---|---|---|
+| Views | `views.py` | activities, fragments, dialogs, and calls that open them |
+| Compose | `compose.py` | `NavHost` destinations and calls between them |
+| Route types | `compose_routes.py` | sealed classes, enums or `NavKey`s used as routes; `when` branches; `navigate(Route.X)`, `backStack.add(Route.X)` |
+| Start | `compose.py`, `compose_routes.py` | the top graph's `startDestination`, else the back stack's first route |
+| Words | `compose_texts.py`, `resources.py` | each destination's own strings |
 
-- A `when` that maps at least two routes to something they draw (`is Route.Home ->
-  HomeScreen()`) is a set of destinations, each branch its block.
-- A route value handed on in a destination's code, or in a function it calls by name, is
-  a path: `navController.navigate(Route.Detail(id))`, `backStack.add(Route.Item)`,
-  `sheetRoute = Route.Map`, `openRoute(Route.Detail(id))`. A function handed on
-  (`::onAdd`) counts as a call.
-- Reading or comparing a route (`is Route.Home`, `== Route.Home`, `Route.Home::class`,
-  `toRoute<Route.Home>()`, a `when` condition) opens nothing, and neither does the start
-  route given to `NavHost` or a back stack.
-- The start is the top graph's `startDestination`, else the first route on the app's back
-  stack (`rememberNavBackStack(Route.Home)`). A nested graph's own start
-  (`navigation(startDestination = ...)`, or `navigation("login", "auth")` with no names)
-  counts when the top graph starts at that graph (one level down), or when no top graph
-  is found. A start given as a plain name is read from the `val` or the parameter default
-  of that name in the same file. A graph inside a `@Preview` function is never the start,
-  and neither is a graph hosted by another graph's screen (written inside a destination's
-  block, or inside a function that a destination's block calls).
-- The start is not guessed: when two top graphs start at different screens, or a start is
-  written as something this reader does not follow (`if (signedIn) "home" else "login"`,
-  a function call), the start is left empty and a note says how the starts are written.
+Comparing a route (`is Route.Home`) opens nothing.
 
-A route handed on outside every destination's code (a view model reached through an
-interface, a deep link) is not a path; the source map's notes count those places.
+## ⚠️ What it misses
+
+| Missed | What happens |
+|---|---|
+| a route sent from outside any screen (a view model, a deep link) | counted in the notes |
+| a start set by an `if` or a call, or two different starts | start left empty, never guessed |
+| a graph in a `@Preview` or inside a screen | never the start |

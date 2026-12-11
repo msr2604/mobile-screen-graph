@@ -1,58 +1,33 @@
-# ios
+# 🍎 ios
 
-The iOS readers: UIKit view controllers and SwiftUI views used as screens, the paths
-between them, the screen the app opens on, and each SwiftUI screen's own words. Code
-only, regex-level, nothing built or run.
+Reads iOS screens from Swift and Objective-C. Nothing is built or run.
 
 | Item | What |
 |---|---|
 | **Takes in** | a folder with the app's Swift and Objective-C code, and its `Localizable.xcstrings` / `.strings` |
-| **Gives back** | screens (`kind = "view_controller"` or `"swiftui"`), the paths between them, the start screen, the words only each SwiftUI screen draws, and notes on what it could not read |
+| **Gives back** | screens (`view_controller` or `swiftui`), paths, the start screen, words only each SwiftUI screen draws, and notes |
 | **Uses a model** | no |
 | **Depends on** | `kinds.py`, `model.py`, `scan.py`, `code.py`, `words.py` |
 
-## What it reads
+## ✅ What it reads
 
-- **UIKit** (`uikit.py`): concrete `UIViewController` subclasses; containers and base
-  classes are not screens. A path is a line in screen A's code that uses screen B as code
-  (`references.py`). An `extension` of a screen, in any file, is that screen's code.
-- **SwiftUI screens** (`swiftui.py`): the root of a hosting controller, what a
-  `NavigationLink`, sheet, cover, popover or navigation destination shows (also inside an
-  `if let`, an `else` or a `NavigationStack`; `NavigationLink("Title") { Detail() }` too),
-  the view each case of the app's route enum shows, and the root view of the phone app's
-  `@main` App. A private view whose name another file also declares is its own view,
-  named with its file before it (`Feed.Row`).
-- **Route enums** (`swiftui_code.py`): an enum is a route type when the code navigates
-  with it: `.navigationDestination(for: Route.self)`, a stack of it (`var path:
-  [Route]`), `.sheet(item:)` or `.fullScreenCover(item:)` on an optional of it, or
-  `path.append(Route.x)`. Each `case` of a `switch` over it, and each `if case`, shows the
-  view named for the case, else the first view it makes; a helper property it uses
-  (`case .home: homeTab`) is followed three deep. A case that shows no view of the app's
-  own but draws a screen (a `List` or a stack written right there) is a screen named
-  `Route.case`; one that only draws a `Text`, `Image`, `Label` or `Button` (an icon for
-  the route) is none.
-- **SwiftUI paths**: a screen's code is its type and extensions, the route blocks that
-  show it, and the helper views and once-declared functions they use. A path is that code
-  making another screen or handing a route value on (`path.append(.detail(id))`,
-  `NavigationLink(value: Route.detail(id))`, `sheet = .detail(id)`, a callback given
-  `.detail(id)`). A case written without its type as a view modifier's argument
-  (`.submitLabel(.search)`) is the modifier's own value, not a route. `case .detail:`, `if case .detail = route` and `== .detail` read a
-  route; they open nothing. A line inside a route `switch` is not a path from the view
-  that holds the switch.
-- **Start screen**: what the phone app's `@main` App shows in its `WindowGroup` (a view
-  named for tests or previews, by the words of its name, is not it), unwrapped through
-  views that only hold one other view and draw nothing of their own. A watch app, widget,
-  extension, App Clip or TV app (a folder named by those words: `Watch`, `WatchKit
-  Extension`, not `Watchlist`) has its own `@main` and is not it; when a UIKit app delegate starts the app, the screens the entry files refer
-  to are the start.
-- **Words** (`swiftui_texts.py`): the strings in `Text`, `Button`, `Label`,
-  `navigationTitle`, `NSLocalizedString`, `String(localized:)` and similar, shown as the
-  default-language `Localizable.xcstrings` or `en.lproj` / `Base.lproj` `.strings` says.
-  iOS is not walked yet, so a SwiftUI screen without words of its own stays in scope.
+| Part | File | Reads |
+|---|---|---|
+| UIKit | `uikit.py`, `references.py` | `UIViewController` subclasses (not containers); a path is A's code using B |
+| SwiftUI screens | `swiftui.py` | what a hosting controller, `NavigationLink`, sheet, cover or popover shows |
+| Route enums | `swiftui_code.py` | an enum used in `navigationDestination(for:)`, a `[Route]` stack or `sheet(item:)` |
+| SwiftUI paths | `swiftui.py`, `swiftui_code.py` | making a screen, or `path.append(.detail)`, `sheet = .detail` |
+| Start | `swiftui.py` | the phone app's `@main` `WindowGroup` (not watch, widget or TV apps) |
+| Words | `swiftui_texts.py` | `Text`, `Button`, `navigationTitle`, `NSLocalizedString`, in the default language |
 
-## What it does not read
+## ⚠️ What it misses
 
-A `NavigationPath` of values that are not one enum, a route chosen at run time, a route
-pushed only from code no screen uses, words written through a generated table
-(`L10n.title`) or with an interpolation, and previews (`#Preview`, a `PreviewProvider`). Route cases that show no
-view found are listed in the source map's notes.
+| Missed | What happens |
+|---|---|
+| a mixed `NavigationPath`, or a route chosen at run time | not read |
+| a route pushed from code no screen uses | not a path |
+| words from `L10n.title` or with interpolation | not read |
+| previews | skipped |
+| route cases with no view found | in the notes |
+
+A SwiftUI screen with no words of its own is not marked `unseen` on iOS yet.

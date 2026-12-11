@@ -1,58 +1,30 @@
-# flutter
+# 🐦 flutter
 
-The Flutter reader: screens, paths, the start screen and each screen's own words, read
-from the app's Dart code. Code only, regex-level, nothing built or run.
+Reads Flutter screens from Dart code. Nothing is built or run.
 
 | Item | What |
 |---|---|
 | **Takes in** | a folder with the app's Dart code (`lib/`) and its `l10n.yaml` / ARB files |
-| **Gives back** | Flutter screens (`kind = "flutter"`), the paths between them, the start screen, the words only each screen draws, and notes on what it could not read |
+| **Gives back** | Flutter screens (`kind = "flutter"`), paths, the start screen, words only each screen draws, and notes |
 | **Uses a model** | no |
 | **Depends on** | `kinds.py`, `model.py`, `scan.py`, `code.py`, `lang/dart.py`, `words.py` |
 
-## What it reads
+## ✅ What it reads
 
-- **Screens** (`routes.py`): widgets shown as routes. A `GoRoute(path:, builder:)` or
-  `pageBuilder:` (nested `routes:` too), a GetX `GetPage`, what a page route builds
-  (`MaterialPageRoute`, `CupertinoPageRoute`, `PageRouteBuilder`, an app's own route
-  class), a named-route table entry and `home:`. The screen is the first widget of the
-  app's own a builder builds that is not a frame around another (handed a `child:`,
-  `body:` or `builder:`); a builder that calls a function is followed two calls deep.
-- **go_router typed routes and auto_route** (`routes.py`): `@TypedGoRoute<HomeRoute>(path:,
-  routes: [...])` names a `GoRouteData` class; what its `build` / `buildPage` builds is
-  the screen. With auto_route, a `@RoutePage()` class is a screen, its route named after
-  it (`HomeScreen` -> `HomeRoute`, `replaceInRouteName`, or `@RoutePage(name:)`), and
-  `AutoRoute(page: X.page, path:)` (nested `children:` too) gives its path.
-- **Pages handed to a navigation wrapper** (`routes.py`): a widget whose own page route
-  shows one of its parameters (`NavTile({this.target})` pushing
-  `MaterialPageRoute(builder: (_) => target!)`) is a wrapper. Each widget written out as
-  that parameter (`NavTile(target: AboutPage())`) is a screen of its own, with its own
-  words, and the screen whose code builds the tile can open it.
-- **Which class a name means** (`widgets.py`): a class is known by its file and its name.
-  Two classes of one name in two files are two screens, named after the folder that tells
-  them apart (`onboarding/PreferencesPage`, `preferences_v2/PreferencesPage`). A use of
-  the name means the class in the same file, else the one the file imports (directly, or
-  through a file that `export`s it; `part` files share their library's imports).
-- **Paths**: a navigation call in the code a screen runs (`widgets.py`: its class, its
-  State class, every widget it builds that is not a screen, every function it calls),
-  to another screen. Calls are `Navigator.push(context, MaterialPageRoute(...))`, and
-  `push`, `go`, `pushNamed`, `goNamed`... handed a path (matched against the route table,
-  `:id` matching anything), a route name, or a constant or function that names a route's
-  path constant. Typed routes: `DetailRoute(id: 1).go(context)` / `.push`, a typed
-  route's `.location`, and auto_route's `context.router.push(DetailRoute())`,
-  `pushRoute`, `navigate`.
-- **Start screen**: the app's `initialRoute:` (MaterialApp, CupertinoApp, GetMaterialApp)
-  or GoRouter's `initialLocation:`, a string or a constant; else `home:` or auto_route's
-  `initial: true`; else the `/` route. One that cannot be resolved is said in the notes.
-- **Own words** (`texts.py`): `Text('...')`, `tooltip: '...'` and the like, and
-  `AppLocalizations.of(context).key` / `appLocalizations.key` looked up in the template
-  ARB file; kept only when one screen alone draws them.
+| Part | File | Reads |
+|---|---|---|
+| Routes | `routes.py` | `GoRoute`, GetX `GetPage`, page routes, named-route tables, `home:` |
+| Typed routes | `routes.py` | go_router `@TypedGoRoute`; auto_route `@RoutePage()` and `AutoRoute(page:)` |
+| Names | `widgets.py` | which class a name means, by imports; twins become `folder/Name` |
+| Paths | `widgets.py`, `routes.py` | `Navigator.push`, `go`, `pushNamed`, `goNamed`, typed `.go(context)`, auto_route `router.push` |
+| Start | `routes.py` | `initialRoute:` or `initialLocation:`, else `home:` or `initial: true`, else `/` |
+| Words | `texts.py` | `Text('...')`, `tooltip:`, ARB keys |
 
-## What it cannot read
+## ⚠️ What it misses
 
-Said in the source map's notes, never guessed: a route built at run time or handed in,
-dialogs and bottom sheets (shown over a screen, not counted as one), `onGenerateRoute`,
-Beamer route tables, auto_route tab switching (`AutoTabsRouter`, not a path), a page handed to a wrapper in a variable or built at
-run time (counted), and a use of a class name declared in several files where the file's
-imports do not settle which one is meant (named in the notes, not followed). A page a tab
-shows inside a screen without pushing a route is part of that screen.
+| Missed | What happens |
+|---|---|
+| a route built at run time | in the notes |
+| dialogs, bottom sheets, tab pages | part of the screen they sit on |
+| `onGenerateRoute`, Beamer, `AutoTabsRouter` | not read |
+| a class name the imports do not settle | in the notes |
