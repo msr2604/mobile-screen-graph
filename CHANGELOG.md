@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-10)
 
 The command now shows the graph and measures coverage by itself, and finds the platform
 without being told. The counts of the Wikipedia Android and iOS apps are unchanged.
