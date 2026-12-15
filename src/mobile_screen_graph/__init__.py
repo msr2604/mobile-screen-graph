@@ -31,7 +31,7 @@ from mobile_screen_graph.model import (
     SourceScreen,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 __all__ = ["App", "AppLike", "Certainty", "Coverage", "Framework", "LeftOut", "Platform",
            "Scope", "ScopeRule", "SetupError", "SourceMap", "SourcePath", "SourceScreen",

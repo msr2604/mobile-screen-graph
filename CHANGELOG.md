@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.1 (2026-12-15)
+
+iOS screens built with UIKit now have words, so a walk can be matched to them. The
+counts of screens and paths are unchanged.
+
+- UIKit: the words a screen shows are read from its code, its extensions and its
+  Objective-C files: `.text =`, `.placeholder =`, `.prompt =`, `title =` and
+  `setTitle(...)`, `NSLocalizedString` keys (looked up in the `.strings` tables), and
+  `value:` / `fallback:` texts given with a key.
+- UIKit: a named string (`static let title = "..."`) is a word of each screen that uses it.
+- UIKit: a xib's words belong to its File's Owner class (or the file's name), and a
+  storyboard scene's words to that scene's controller.
+- SwiftUI: helper calls with `value:` or `fallback:` text give that text too.
+
 ## 0.4.0 (2026-12-10)
 
 The command now shows the graph and measures coverage by itself, and finds the platform
