@@ -4,7 +4,8 @@ No view dump on iOS names a SwiftUI view. What a screen draws is in its code, th
 type, the route blocks that show it, the helper views and functions it uses: the code
 swiftui.closure gives): the words in `Text("Nearby")`, `Button("Done")`, `Label("Map", ...)`,
 `.navigationTitle("Settings")`, `NSLocalizedString("Nearby", comment: ...)`,
-`String(localized: "Nearby")` and `LocalizedStringKey("Nearby")`. A word is shown as the
+`String(localized: "Nearby")`, `LocalizedStringKey("Nearby")`, and the English text handed to a
+localization helper (`value: "Nearby"`, `fallback: "Nearby"`). A word is shown as the
 app's default-language table says (`Localizable.xcstrings`, or the `.strings` files in
 `en.lproj` / `Base.lproj`), or as written when the table has no entry. Only a word that is
 one screen's alone, drawn by no other screen and by no code outside the screens, is kept
@@ -27,7 +28,7 @@ _SHOWN = re.compile(
     r"LocalizedStringKey|LocalizedStringResource)\s*\(\s*(?:verbatim\s*:\s*)?|"
     r"\bNSLocalizedString\s*\(\s*|\bString\s*\(\s*localized\s*:\s*|"
     r"\.(?:navigationTitle|accessibilityLabel)\s*\(\s*(?:Text\s*\(\s*)?|"
-    r"\b(?:title|label|message)\s*:\s*)\"((?:[^\"\\\n]|\\.)*)\"")
+    r"\b(?:title|label|message|value|fallback)\s*:\s*)\"((?:[^\"\\\n]|\\.)*)\"")
 _STRINGS_LINE = re.compile(r"^[ \t]*\"((?:[^\"\\]|\\.)*)\"\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;",
                            re.M)
 _LANGUAGE_DIRS = ("en.lproj", "Base.lproj")

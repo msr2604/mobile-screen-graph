@@ -4,7 +4,14 @@ controller that opens a SwiftUI view (and back) is a path either way."""
 
 from pathlib import Path
 
-from mobile_screen_graph.ios import references, swiftui, swiftui_code, swiftui_texts, uikit
+from mobile_screen_graph.ios import (
+    references,
+    swiftui,
+    swiftui_code,
+    swiftui_texts,
+    uikit,
+    uikit_texts,
+)
 from mobile_screen_graph.kinds import Platform
 from mobile_screen_graph.model import SourcePath, SourceScreen
 
@@ -57,6 +64,10 @@ class UIKitReader(_IOSReader):
 
     def screens(self, root: Path, notes: list[str]) -> list[SourceScreen]:
         return uikit.screens(root, notes)
+
+    def texts(self, root: Path, mine: list[SourceScreen]) -> dict[str, list[str]]:
+        """iOS names no view controller in front: each one's own words (uikit_texts)."""
+        return uikit_texts.screen_texts(root, mine)
 
     def same_screens(self, root: Path, everyone: list[SourceScreen]) -> dict[str, str]:
         """A SwiftUI screen and the controller declared to host it (`class A:
